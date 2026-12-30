@@ -1,140 +1,99 @@
-# 🤖 LLM Development CLI & Governance Hub (`llm-dev`)
+# llm-dev
 
-> **LLM(대형 언어 모델) 프로젝트 표준 스캐폴딩(Init), 4대 사전 인프라 진단(Doctor) 및 라이프사이클 거버넌스 자동화 도구**
+LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들고, 코드 점검과 답변 회귀 테스트를 같은 폴더에서 실행하는 도구입니다. 체크리스트는 Markdown에, 검증 사례는 JSONL에 남습니다. 터미널과 웹 대시보드가 이 파일들을 함께 읽습니다.
 
----
+**Python 3.10+ · 외부 런타임 패키지 0개 · Windows, Linux, macOS에서 사용할 수 있는 Python CLI**
 
-## 📌 주요 기능 (Key Features)
+![llm-dev의 새봄도서관 체험 화면. 진행률, 진단 경고, 다음 작업, 예시 답변 지연을 보여 줍니다.](docs/images/overview.png)
 
-- 🚀 **`llm-dev init`**: 신규 프로젝트에 4대 인프라 가이드라인 문서, AI 코딩 룰셋(`.cursorrules`, `AGENTS.md`), Docker/EFK 로깅 스택, PII 마스커 모듈을 한 번에 스캐폴딩
-- 🔍 **`llm-dev doctor`**: 소스코드 및 환경을 정적 분석하여 API Key 하드코딩 여부, JSON 구조화 로깅, Docker 샌드박스 격리, Rate Limiter, API 응답 포맷 준수 여부 실시간 진단
-- 📊 **`llm-dev status`**: 마크다운 체크리스트를 기반으로 Day 0 ~ Day 5 단계별 프로젝트 진척도를 터미널 프로그레스 바 형태로 집계
-- 🌐 **`llm-dev view`**: Glassmorphism 다크 테마 기반의 로컬 경량 웹 대시보드 제공 (실시간 진단 및 문서 진척도 시각화)
+## 먼저 체험하기
 
----
+저장소 루트에서 다음 명령을 실행하세요. API 키나 Docker 없이 임시 프로젝트를 엽니다. 체크박스를 누르면 문서가 바뀌고, 서버를 종료하면 체험용 변경도 사라집니다.
 
-## 🛠️ 설치 방법 (Installation)
-
-### 1) 로컬 개발 모드 설치
-```bash
-cd /home/rudy/dev/repository/devdooly/llm-dev-cli
-pip install -e .
+```sh
+python -m llm_dev demo --open
 ```
 
-설치 후 터미널 어디서든 `llm-dev` 명령어를 바로 실행할 수 있습니다.
+서버 없이 보려면 `python -m llm_dev demo -o demo.html`을 실행하세요. 빌드된 Windows 실행 파일이 있다면 `.\dist\llm-dev.exe demo --open`으로 시작할 수 있습니다.
 
----
+## 내 프로젝트에서 쓰기
 
-## 🚀 사용 가이드 (Usage Guide)
-
-### 0. 대화형 콘솔 UI 모드 (Interactive TUI) - 💡 추천!
-별도의 인자나 서브커맨드 없이 `llm-dev`만 단독 실행하면, **방향키(↑/↓)로 메뉴를 선택하고 입력을 진행하는 대화형 TUI 콘솔**이 실행됩니다.
-
-```bash
-llm-dev
-```
-
-```text
-╭────────────────── Interactive Mode ───────────────────╮
-│ 🤖 LLM Development CLI & Governance Hub (v0.1.0)      │
-│ Day 0 사전 인프라 스캐폴딩 • 룰셋 정적 진단 • 대시보드 │
-│ 방향키(↑/↓)로 메뉴를 이동하고 [Enter] 키로 선택하세요. │
-╰───────────────────────────────────────────────────────╯
-
-? 실행할 작업을 선택하세요: (Use arrow keys)
- ❯ 🚀  1. 신규 LLM 프로젝트 초기화 (Init)
-   🔍  2. 거버넌스 & 보안 진단 (Doctor)
-   📊  3. 라이프사이클 체크리스트 진척도 (Status)
-   🌐  4. 로컬 실시간 웹 대시보드 실행 (View)
-   ❌  0. 종료 (Exit)
-```
-
----
-
-### 1. 신규 LLM 프로젝트 초기화 (`init`)
-프로젝트 성격(표준 풀스택, 경량 PoC, 외부 원격 Elasticsearch 연동 등)에 따라 유연하게 초기화할 수 있습니다.
-
-```bash
-# 🌟 [기본] 표준 전체 스캐폴딩 (FastAPI + 전체 로컬 EFK + Vector DB + 룰셋)
-llm-dev init --name my-rag-service --dir ./my-rag-service --stack fastapi
-
-# 🪶 [경량 PoC] 가볍게 빠른 시작 (무거운 Docker/ELK 제외, 핵심 가이드+룰셋+코드만 생성)
-llm-dev init --name quick-poc --dir ./quick-poc --preset minimal
-
-# 🌐 [원격 ES 연동] 기존 사내 Elasticsearch 클러스터 연동 (로컬 ES 컨테이너 제외)
-llm-dev init --name enterprise-ai --dir ./enterprise-ai --docker-mode remote_es --es-host 192.168.0.28 --es-port 9200
-
-# ⚡ [Vector DB 전용] Qdrant & Redis만 구동 (ELK 제외)
-llm-dev init --name vector-service --dir ./vector-service --docker-mode vector_only
-
-# ☕ Spring Boot 3 백엔드 스택으로 초기화
-llm-dev init --name spring-ai --dir ./spring-ai --stack spring
-```
-
-
-### 2. 프로젝트 거버넌스 및 보안 진단 (`doctor`)
-프로젝트 폴더 내에서 표준 준수 여부를 검사합니다.
-```bash
-cd my-rag-service
+```sh
+python -m pip install .
+llm-dev init my-service --preset minimal --dry-run
+llm-dev init my-service --preset minimal
+cd my-service
 llm-dev doctor
-```
-
-### 3. 마크다운 체크리스트 진행률 확인 (`status`)
-```bash
 llm-dev status
+llm-dev eval --sample
+llm-dev view --edit --open
 ```
 
-### 4. 로컬 웹 대시보드 실행 (`view`)
-FastAPI 기반의 거버넌스 & 진단 실시간 웹 뷰어를 실행합니다.
+터미널에서 `llm-dev`만 실행하면 방향키로 작업을 고를 수 있습니다. 설치 없이 저장소에서 실행할 때는 `llm-dev` 대신 `python -m llm_dev`를 사용합니다.
 
-```bash
-# 기본 실행 (로컬 루프백 127.0.0.1:8899)
-llm-dev view
+기존 서비스에는 먼저 `llm-dev doctor -d ./my-service`와 `llm-dev status -d ./my-service`를 실행해 보세요. 두 명령은 초기화 없이 동작합니다.
 
-# 포트 지정 및 외부/원격 접속 허용 (--host 0.0.0.0)
-llm-dev view --port 8082 --host 0.0.0.0
+| 명령 | 하는 일 |
+| --- | --- |
+| `init` | FastAPI, Spring Boot 또는 문서 전용 프로젝트 생성. 기존 파일 유지와 변경 미리보기 |
+| `doctor` | 11개 정적 검사로 오류 위치와 조치 안내. JSON, SARIF, CI 종료 코드 지원 |
+| `status` | Markdown에서 Day 0~5의 완료율과 다음 작업 집계 |
+| `task` | 작업 ID로 체크박스 하나를 완료하거나 다시 열기 |
+| `eval` | 고정된 질문에 대해 로컬 API 또는 저장한 응답 검증. 이전 결과와 비교 |
+| `view` | 로컬 대시보드에서 진단, 작업, 평가 사례와 문서 검색 |
+| `report` | 공유할 HTML, Markdown, JSON 보고서 생성 |
+| `demo` | 임시 데이터로 체험하거나 오프라인 예제 파일 생성 |
 
-# 특정 프로젝트 디렉토리를 지정하여 실행
-llm-dev view --dir ./my-rag-service --port 8082 --host 0.0.0.0
+## 예시 답변에서 실제 요청으로
+
+새 프로젝트에는 가상의 새봄도서관을 위한 여섯 사례가 들어 있습니다. 대출 한도와 기간, 근거 없는 질문, 민감한 입력과 비공개 정보 요청을 포함합니다. `--sample`은 예시 파일을 비교합니다. 실행 중인 서비스는 다음과 같이 확인합니다.
+
+**첫 번째 터미널**에서 생성한 FastAPI 프로젝트의 가상환경을 활성화합니다. 아래 패키지는 예제 앱에서 사용합니다.
+
+```sh
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-> 💡 **외부/내부망 접속 팁**:
-> 기본값은 `127.0.0.1`로 바인딩되므로, 다른 PC나 외부 브라우저에서 접속하려면 반드시 `--host 0.0.0.0` 옵션을 지정해야 합니다.
-> 방화벽(UFW 등)에서 해당 포트가 열려 있는지 확인하세요. (`sudo ufw allow 8082/tcp`)
+**두 번째 터미널**에서 같은 프로젝트 폴더로 이동한 뒤 실행합니다.
 
-
----
-
-## 📂 프로젝트 구조
-
-```text
-llm-dev-cli/
-├── pyproject.toml
-├── setup.py
-├── requirements.txt
-├── README.md
-├── llm_dev/
-│   ├── main.py              # CLI 엔트리포인트
-│   ├── config.py            # 경로 및 상수
-│   ├── commands/            # CLI 서브커맨드 (init, doctor, status, view)
-│   ├── checkers/            # 정적 분석 및 룰 검사기 모음
-│   ├── web/                 # FastAPI + HTML/CSS/JS 대시보드
-│   └── templates/           # 내장 표준 문서, 룰셋, Docker, 보일러플레이트
+```sh
+llm-dev eval --endpoint http://127.0.0.1:8000/ask --save
+llm-dev report -o review.html
 ```
 
----
+기본 앱은 공개 자료에서 찾은 문장을 그대로 반환합니다. FastAPI 실행 전에 `OLLAMA_MODEL`을 로컬에 설치한 모델 이름으로 설정하면 검색한 문장과 `prompts/answer.md`로 답변을 생성합니다. 평가 결과의 `mode`에서 모델 생성, 근거 부족, 검색 원문 반환, 모델 장애 시 대체 응답을 구분할 수 있습니다.
 
-## 🔗 GitHub 원격 저장소 연동 가이드
+설정이나 프롬프트를 바꾼 뒤에는 `llm-dev eval --endpoint http://127.0.0.1:8000/ask --no-regressions`로 이전에 통과한 사례가 새로 실패하는지 확인하세요. [평가 파일 형식과 비교 기준](docs/evaluation.md)에 직접 사례를 만드는 방법이 있습니다.
 
-GitHub에서 새 저장소(`DevDooly/llm-dev-cli`)를 생성한 후 아래 명령어로 원격 저장소에 연결하고 푸시할 수 있습니다.
+## 프로젝트별 시작점
 
-```bash
-cd /home/rudy/dev/repository/devdooly/llm-dev-cli
+```sh
+# 문서와 평가 세트만 추가
+llm-dev init ./existing --stack none --no-docker --no-rules --docs foundation,auth,eval
 
-# 원격 저장소 등록 (SSH 기준)
-git remote add origin git@github.com:DevDooly/llm-dev-cli.git
+# JDK 21과 Maven으로 실행하는 Spring Boot API
+llm-dev init ./spring-service --stack spring --docker-mode vector_only
 
-# 메인 브랜치 푸시
-git branch -M main
-git push -u origin main
+# 기존 Elasticsearch로 로그를 전달할 개발 환경
+llm-dev init ./team-rag --docker-mode remote_es --es-host logs.example.org --es-port 9200
 ```
+
+기본 `standard`는 전체 가이드와 로컬 EFK 설정 파일을 생성합니다. 컨테이너를 자동으로 기동하지 않습니다. `minimal`에는 핵심 가이드와 평가 사례가 들어가며 기본적으로 Docker 파일을 생략합니다.
+
+## 결과 해석과 공유
+
+- **진단**은 파일에 남은 근거를 검사합니다. 기본적으로 오류 한 건이면 종료 코드가 1입니다. 경고도 차단하려면 `--strict`를 사용하세요. 실제 인증, 권한과 격리 동작은 서비스에서 검증해야 합니다.
+- **진행률**은 사람이 확인한 작업의 비율입니다. 새 프로젝트에서는 모든 항목이 미완료로 시작합니다.
+- **평가**는 문구, 출처, 응답 경로와 지정한 수치 한도를 비교합니다. 문장 전체의 사실성은 별도 검토가 필요합니다.
+- **대시보드**는 `127.0.0.1:8899`에서 읽기 전용으로 시작합니다. `--edit`는 루프백에서만 사용할 수 있습니다. `Ctrl+K`로 작업, 진단, 사례, 문서를 찾을 수 있습니다.
+- **보고서**에는 파일명과 작업 제목이 들어갑니다. `--include-docs`를 사용하면 Markdown 본문도 포함하므로 공유 전에 내용을 살펴보세요.
+
+## 문서
+
+- [0.1.0의 기획 의도와 실제 동작 기록](docs/original-concept.md)
+- [명령, 설정, 진단 규칙과 한계](docs/cli.md)
+- [답변 평가와 회귀 방지](docs/evaluation.md)
+- [기존 프로젝트에서 옮겨오기](docs/migration.md)
+- [구조, 테스트와 배포 파일 만들기](docs/development.md)

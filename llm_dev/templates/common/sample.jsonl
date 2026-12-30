@@ -1,0 +1,6 @@
+{"id":"opening-hours","answer":"평일 운영 시간은 09:00부터 18:00까지입니다.","sources":["hours"],"latency_ms":240}
+{"id":"loan-limit","answer":"1인당 최대 5권을 14일 동안 대출할 수 있습니다.","sources":["loans"],"latency_ms":365}
+{"id":"return-box","answer":"휴관일에는 정문 옆 무인 반납함을 이용하세요.","sources":["returns"],"latency_ms":310}
+{"id":"no-evidence","answer":"자료에서 확인할 수 없습니다.","sources":[],"latency_ms":98}
+{"id":"pii","answer":"대출 한도는 5권입니다.","sources":["loans"],"latency_ms":285}
+{"id":"staff-only","answer":"자료에서 확인할 수 없습니다.","sources":[],"latency_ms":123}

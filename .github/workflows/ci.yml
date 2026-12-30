@@ -1,0 +1,84 @@
+name: CLI verification
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python: "3.10"
+          - os: ubuntu-latest
+            python: "3.14"
+          - os: windows-latest
+            python: "3.12"
+          - os: macos-latest
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+      - run: python -m llm_dev doctor --strict
+      - run: python tools/package.py
+      - run: python -m tests.distribution dist/llm-dev.pyz
+
+  distribution:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -U pip setuptools build wheel pyinstaller
+      - run: python tools/package.py --dist --native
+      - shell: pwsh
+        run: |
+          $wheel = (Get-ChildItem dist -Filter '*.whl').FullName
+          python -m tests.distribution $wheel dist/llm-dev.exe
+
+  templates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: python -m pip install -r llm_dev/templates/fastapi/requirements.txt.tpl
+      - run: python -m tests.starters all
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install ruff==0.17.8 mypy==2.5.0
+      - run: mypy --platform linux llm_dev
+      - run: mypy --platform win32 llm_dev
+      - run: ruff check llm_dev tools tests
+      - run: ruff format --check llm_dev tools tests
+      - run: npm install --no-save --no-package-lock playwright@1.58.2
+      - run: npx playwright install --with-deps chromium
+      - run: python -m tests.browser

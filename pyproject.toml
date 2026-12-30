@@ -1,24 +1,40 @@
 [build-system]
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-dev-cli"
-version = "0.1.0"
-description = "LLM Project Scaffolder, Doctor & Lifecycle Compliance CLI"
+dynamic = ["version"]
+description = "Local scaffolding, diagnostics, checklists and regression tests for LLM projects"
 readme = "README.md"
 requires-python = ">=3.10"
-authors = [
-    { name = "DevDooly", email = "sunhongyi@gmail.com" }
-]
-dependencies = [
-    "rich>=13.7.0",
-    "fastapi>=0.110.0",
-    "uvicorn>=0.28.0",
-    "jinja2>=3.1.3",
-    "pydantic>=2.6.0",
-    "questionary>=2.0.0"
-]
+authors = [{name = "DevDooly", email = "sunhongyi@gmail.com"}]
+keywords = ["llm", "rag", "evaluation", "cli", "scaffolding"]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/DevDooly/llm-dev-cli"
 
 [project.scripts]
-llm-dev = "llm_dev.main:main"
+llm-dev = "llm_dev.cli:main"
+
+[tool.setuptools]
+packages = ["llm_dev"]
+
+[tool.setuptools.dynamic]
+version = {attr = "llm_dev.__version__"}
+
+[tool.setuptools.package-data]
+llm_dev = ["assets/*", "templates/*/*"]
+
+[tool.mypy]
+python_version = "3.10"
+check_untyped_defs = true
+
+[tool.ruff]
+target-version = "py310"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

@@ -1,0 +1,101 @@
+# 개발과 검증
+
+## 저장소 구조
+
+| 모듈 | 책임 |
+| --- | --- |
+| `cli.py`, `interactive.py`, `terminal.py` | 인자 해석, 대화형 메뉴와 터미널 출력 |
+| `project.py` | 사용자 설정 검증과 가이드 목록 |
+| `files.py` | 리소스 읽기, 프로젝트 상대 경로, 파일 크기와 충돌 검사 |
+| `scaffold.py`, `templates/` | 구성에 따른 파일 계획, 백업과 적용 |
+| `inspection.py`, `doctor.py` | 소스 근거 수집, 규칙 판정과 SARIF 변환 |
+| `tasks.py` | Markdown 집계, 작업 식별자와 체크박스 갱신 |
+| `evaluation.py` | JSONL 검증, 로컬 HTTP 요청, 사례별 판정과 기준 비교 |
+| `dashboard.py`, `server.py`, `assets/` | 같은 프로젝트 데이터를 읽는 오프라인 보고서와 웹 화면 |
+
+실행 진입점은 `llm_dev.cli:main`이다. 대화형 메뉴도 선택을 CLI 인자로 변환해 같은 함수를 사용한다. 데이터베이스가 필요 없다. 프로젝트 설정과 검토 기록, 평가 사례는 저장소에서 검토할 수 있다. 백업과 개인 평가 기준은 프로젝트의 `.llm-dev/`에 남는다.
+
+## 기본 개발 루프
+
+```sh
+python -m llm_dev --help
+python -m unittest discover -s tests -v
+python -m llm_dev doctor --strict
+python -m pip install ruff==0.17.8 mypy==2.5.0
+mypy --platform linux llm_dev
+mypy --platform win32 llm_dev
+ruff check llm_dev tools tests
+ruff format --check llm_dev tools tests
+```
+
+단위 테스트는 표준 라이브러리만 사용한다. 심볼릭 링크 생성 권한이 없는 Windows에서는 해당 테스트를 건너뛴다. 링크 동작은 Linux에서도 검사한다.
+
+### 생성한 앱을 실행하는 통합 테스트
+
+테스트는 매번 임시 디렉터리에 프로젝트를 만들고 사용 가능한 루프백 포트를 선택한다. 각각의 HTTP 서비스에서 여섯 사례를 인증 키가 있는 요청과 없는 요청으로 검증한다. 테스트 종료 시 앱 프로세스도 종료한다.
+
+```sh
+python -m pip install -r llm_dev/templates/fastapi/requirements.txt.tpl
+python -m tests.starters fastapi
+python -m tests.starters spring
+python -m tests.starters docker
+```
+
+Spring은 JDK 21과 Maven이 필요하다. `mvn`이 PATH에 없다면 `MAVEN` 환경변수에 실행 파일 경로를 넣는다. Docker 테스트는 Compose 설정과 서비스 목록을 검증하며 컨테이너나 모델을 내려받지 않는다. 모든 도구가 있다면 `python -m tests.starters all`로 한 번에 실행한다.
+
+### 브라우저
+
+```sh
+npm install --no-save --no-package-lock playwright@1.58.2
+npx playwright install chromium
+python -m tests.browser
+```
+
+이미 설치된 Chromium을 쓸 때는 `CHROMIUM_BINARY`를 지정할 수 있다. 브라우저 테스트는 저장한 HTML과 라이브 서버를 열어 검색, 테마, 원문 보기, 내보내기, 양방향 체크박스 수정과 다섯 화면의 반응형 레이아웃을 확인한다. `DASHBOARD_CAPTURE`를 PNG 경로로 지정하면 체험 화면을 저장한다. 대시보드 자산에는 JavaScript 빌드 단계나 Node 런타임이 필요 없다.
+
+## 배포 파일
+
+```sh
+# 표준 라이브러리로 zipapp 만들기
+python tools/package.py
+python -m tests.distribution dist/llm-dev.pyz
+
+# 배포판과 현재 운영체제용 실행 파일 만들기
+python -m pip install -U pip setuptools wheel build pyinstaller
+python tools/package.py --dist --native
+```
+
+`dist/`에 zipapp, wheel, 소스 배포판, 현재 플랫폼용 PyInstaller 실행 파일과 SHA256SUMS가 생성된다. 실행 파일은 빌드한 운영체제·아키텍처에서 사용한다. 스크립트는 코드 서명과 게시를 수행하지 않는다. Python 패키지와 실행 파일은 별도로 확인한다.
+
+```powershell
+$wheel = (Get-ChildItem dist -Filter '*.whl').FullName
+python -m tests.distribution $wheel dist/llm-dev.exe dist/llm-dev.pyz
+```
+
+검증기는 소스 트리 밖에서 실행한다. wheel은 빈 가상환경에 `--no-index --no-deps`로 설치하고 진입점을 실행한다. 생성된 앱과 가이드, 진단 실패 코드, 체크박스 편집, 평가 데이터, HTML 자산을 확인한다.
+
+## 팀 워크플로
+
+CI에서 애플리케이션 저장소에 CLI를 설치한 후 다음 명령을 사용한다. 실제 응답 파일은 검증 단계에서 준비한다.
+
+```sh
+llm-dev doctor --strict --format sarif > checks.sarif
+llm-dev eval --predictions evals/predictions.jsonl --json > evaluation.json
+llm-dev report -o review.html
+```
+
+Git 훅에서는 이 저장소 루트의 `.pre-commit-hooks.yaml`에 선언된 `llm-dev-doctor`를 사용할 수 있다. 작업 중인 애플리케이션에서 이미 CLI를 설치했다면 로컬 훅으로 연결해도 된다.
+
+```yaml
+repos:
+  - repo: local
+    hooks:
+      - id: llm-dev-doctor
+        name: llm-dev doctor
+        entry: llm-dev doctor --strict
+        language: system
+        pass_filenames: false
+        always_run: true
+```
+
+진단 대상은 명령을 실행한 시점에 디스크에서 읽을 수 있는 프로젝트 파일이다. Git 이력이나 원격 브랜치는 검사하지 않는다. 이 저장소 자체의 [CI 구성](../.github/workflows/ci.yml)은 기본 테스트, 배포판, 생성 앱, 웹 화면을 분리한다.

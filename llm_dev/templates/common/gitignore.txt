@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.llm-dev/
+evals/predictions*.jsonl
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+target/
+build/
+.idea/
+.DS_Store

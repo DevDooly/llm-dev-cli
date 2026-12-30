@@ -1,0 +1,6 @@
+- id: llm-dev-doctor
+  name: llm-dev project diagnostics
+  entry: llm-dev doctor
+  language: python
+  pass_filenames: false
+  always_run: true
