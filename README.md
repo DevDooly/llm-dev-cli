@@ -6,6 +6,12 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ![llm-dev의 새봄도서관 체험 화면. 진행률, 진단 경고, 다음 작업, 예시 답변 지연을 보여 줍니다.](docs/images/overview.png)
 
+## 설치 없이 시작하기
+
+[Windows x64 실행 파일](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.0.0/llm-dev.exe) · [macOS Apple Silicon 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.0.0/llm-dev-macos-arm64.tar.gz) · [체크섬과 릴리스 안내](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.0.0)
+
+Windows에서는 다운로드한 폴더의 PowerShell에서 `.\llm-dev.exe demo --open`을 실행하세요. macOS에서는 `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 다음 `./llm-dev demo --open`으로 시작합니다. Windows 파일은 코드 서명이 없고 macOS 파일은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다.
+
 ## 먼저 체험하기
 
 저장소 루트에서 다음 명령을 실행하세요. API 키나 Docker 없이 임시 프로젝트를 엽니다. 체크박스를 누르면 문서가 바뀌고, 서버를 종료하면 체험용 변경도 사라집니다.
@@ -37,12 +43,31 @@ llm-dev view --edit --open
 | --- | --- |
 | `init` | FastAPI, Spring Boot 또는 문서 전용 프로젝트 생성. 기존 파일 유지와 변경 미리보기 |
 | `doctor` | 11개 정적 검사로 오류 위치와 조치 안내. JSON, SARIF, CI 종료 코드 지원 |
+| `ai` | 키와 모델 연결 확인, 프로젝트 개선 제안, 실제 답변의 정확성·관련성·안전성 채점 |
 | `status` | Markdown에서 Day 0~5의 완료율과 다음 작업 집계 |
 | `task` | 작업 ID로 체크박스 하나를 완료하거나 다시 열기 |
 | `eval` | 고정된 질문에 대해 로컬 API 또는 저장한 응답 검증. 이전 결과와 비교 |
 | `view` | 로컬 대시보드에서 진단, 작업, 평가 사례와 문서 검색 |
 | `report` | 공유할 HTML, Markdown, JSON 보고서 생성 |
 | `demo` | 임시 데이터로 체험하거나 오프라인 예제 파일 생성 |
+
+## 모델로 프로젝트와 답변 검토하기
+
+프로젝트 폴더에서 `llm-dev ai`를 실행하면 모델과 검토 범위를 선택할 수 있습니다. OpenAI, Claude, Gemini, Ollama의 Gemma 등 로컬 모델과 OpenAI 호환 사내 서버를 지원합니다. 키가 필요한 경우 터미널에서 화면에 표시하지 않고 입력합니다. 키를 저장소에 적지 마세요.
+
+```sh
+# 키와 생성 권한 확인
+llm-dev ai --provider openai --check
+
+# 로컬 Ollama에 이미 설치한 모델로 프로젝트 진단과 실제 답변 채점
+llm-dev ai --provider ollama --model gemma4:26b --endpoint http://127.0.0.1:8000/ask --save
+llm-dev view --open
+
+# 사내 모델로 저장해 둔 응답 채점
+llm-dev eval --judge --provider compatible --base-url https://llm.example.com/v1 --model team-model --ask-key
+```
+
+진단에는 정적 검사 통계와 단계별 진행 현황만 보냅니다. 답변 채점을 선택하면 질문, 평가 기준과 실제 답변도 선택한 모델로 보냅니다. 유료 API에서는 키 확인도 비용이 들 수 있습니다. 일반 `doctor`와 `eval`은 모델을 호출하지 않습니다. [제공자별 연결, 비용과 채점 기준](docs/ai.md)을 확인하세요.
 
 ## 예시 답변에서 실제 요청으로
 
@@ -94,6 +119,7 @@ llm-dev init ./team-rag --docker-mode remote_es --es-host logs.example.org --es-
 
 - [0.1.0의 기획 의도와 실제 동작 기록](docs/original-concept.md)
 - [명령, 설정, 진단 규칙과 한계](docs/cli.md)
+- [모델 연결과 AI 진단·채점](docs/ai.md)
 - [답변 평가와 회귀 방지](docs/evaluation.md)
 - [기존 프로젝트에서 옮겨오기](docs/migration.md)
 - [구조, 테스트와 배포 파일 만들기](docs/development.md)

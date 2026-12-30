@@ -78,6 +78,18 @@ docker compose -f docker-compose.llm-dev.yml down
 
 명시한 명령행 옵션이 저장된 설정에 우선한다. 기존 초기화 구성을 바꿀 때는 변경 계획을 검토하고 설정을 직접 편집하거나 `--force`를 명시한다. `ignore`는 진단기에 적용하는 프로젝트 상대 경로 패턴이다. `/`로 디렉터리를 구분하고 `*`는 경로 구분자까지 포함해 일치할 수 있다. 문서 검색 및 평가 입력에는 적용되지 않는다. 실제 인증 정보는 이 파일에 넣지 않는다.
 
+## AI 진단과 채점
+
+```sh
+llm-dev ai
+llm-dev ai --provider openai --check
+llm-dev doctor --ai --provider anthropic --save
+llm-dev eval --judge --provider gemini --min-score 4 --save
+llm-dev ai --provider ollama --endpoint http://127.0.0.1:8000/ask --save
+```
+
+`ai`는 프로젝트 통계를 검토한다. 실제 답변은 `--endpoint`, `--predictions` 또는 `--judge`를 지정할 때 함께 채점한다. 모델로 보낼 정보와 입력할 키, 사내 연결 방법은 [모델 가이드](ai.md)에 정리했다.
+
 ## 코드 진단
 
 ```sh

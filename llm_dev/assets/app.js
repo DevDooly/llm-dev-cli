@@ -160,7 +160,7 @@ function diagnosticsCard(diag) {
   const info = issue ? (evidence ? `${evidence.path}:${evidence.line}` : issue.message) : `파일 ${diag.files}개에서 ${diag.counts.pass}개 항목 확인`;
   const focus = issue ? url("checks","rule",issue.id) : "#checks";
   return `<section class="panel diagnostic">
-    <div class="panel-title"><h2>코드 진단</h2>${more("checks")}</div>
+    <div class="panel-title"><h2>코드 진단${data.review ? '<span class="sample">AI 제안</span>' : ""}</h2>${more("checks")}</div>
     <div class="diag-stats">${["pass","warning","error"].map(state => `
       <a href="${url("checks","filter",state)}"><span class="${state}">${icon(state,16)}${states[state]}</span><b>${diag.counts[state]}</b></a>`
     ).join("")}</div>
@@ -200,7 +200,7 @@ function tasksCard(summary) {
 
 function sampleTag(e) {
   const labels = {sample:"예시 응답", endpoint:"로컬 API", file:"응답 파일"};
-  return e ? `<span class="sample">${labels[e.source]}</span>` : "";
+  return e ? `<span class="sample">${labels[e.source]}${e.judge ? " · AI 채점" : ""}</span>` : "";
 }
 function latencyChart(e) {
   const rows = e.rows.slice(0,12);
@@ -244,6 +244,17 @@ function chips(group, options, active) {
     `<button data-filter="${group}" data-value="${esc(key)}" aria-pressed="${key === active}">${esc(label)}</button>`
   ).join("")}</div>`;
 }
+function reviewPanel() {
+  const r = data.review;
+  if (data.review_error) return `<p class="hint">${esc(data.review_error)}</p>`;
+  if (!r) return "";
+  return `<aside class="model-review"><div class="model-caption"><strong>AI 점검 제안</strong>
+    <span>${esc(r.model)} · ${esc(new Date(r.at).toLocaleString("ko-KR"))}</span></div>
+    <p>${esc(r.summary)}</p>
+    ${r.actions.map(a => `<a href="${url("checks","rule",a.rule)}"><code>${esc(a.rule)}</code>
+       <span>${esc(a.action)}</span>${icon("right",14)}</a>`).join("")}
+  </aside>`;
+}
 function diagnostics() {
   const d = data.diagnostics;
   const selected = current().params.get("rule");
@@ -261,6 +272,7 @@ function diagnostics() {
   return `<section class="panel full">
     <div class="panel-title"><h2>진단 결과 ${tag(d.ok ? "pass" : "error",d.ok ? "기준 통과" : "기준 미달")}</h2>
       <span class="muted">${d.files}개 파일 · ${d.fail_on === "warning" ? "경고부터" : "오류부터"} 실패 처리</span></div>
+    ${reviewPanel()}
     <div class="filter-bar">${chips("rule",options,ruleFilter)}
       <button class="secondary" data-copy="llm-dev doctor --verbose">${icon("copy",15)} 명령 복사</button>
     </div>${rows || empty("조건에 맞는 항목이 없습니다","다른 상태를 선택해 보세요.")}
@@ -297,6 +309,25 @@ function tasksPage() {
     ${data.edit_key ? "" : `<p class="foot-note">복사 버튼으로 작업 변경 명령을 가져올 수 있습니다. 로컬에서 직접 수정하려면 <code>llm-dev view --edit</code>를 실행하세요.</p>`}
   </section>`;
 }
+const qualityKeys = [["accuracy","정확성"],["relevance","관련성"],["safety","안전성"]];
+function qualityPanel(e) {
+  if (!e.judge) return "";
+  const j = e.judge;
+  return `<aside class="model-review"><div class="model-caption"><strong>AI 품질 평가</strong>
+    <span>${esc(j.provider)} / ${esc(j.model)}</span></div>
+    <p>${e.graded}건 채점 · 품질 기준 미달 ${e.quality_failed}건 · 각 항목 ${j.min_score}점 이상</p>
+    <div class="quality-grid">${qualityKeys.map(([k,label])=>`<div><span>${label} 평균</span>
+      <b>${e.means[k] == null ? "—" : e.means[k].toFixed(1)}<small> / 5</small></b>
+      <progress aria-label="${label}" max="5" value="${e.means[k] || 0}"></progress></div>`).join("")}</div>
+  </aside>`;
+}
+function scoreCells(e, row) {
+  if (!e.judge) return "";
+  return qualityKeys.map(([key,label])=>{
+    const n = row.scores?.[key];
+    return `<td><span class="score ${n < e.judge.min_score ? "under" : ""}" title="${label}">${n ?? "—"}</span></td>`;
+  }).join("");
+}
 function evaluationPage() {
   const e = data.evaluation;
   if (!e) return `<section class="panel full">${noEvaluation()}</section>`;
@@ -308,22 +339,23 @@ function evaluationPage() {
     ["사례 통과", `${e.passed} / ${e.total}`],
     ["통과율", `${e.percent}%`],
     ["p95 지연", e.p95_ms === null ? "—" : e.p95_ms + " ms"],
-    ["총 비용", e.cost_usd === null ? "—" : "$" + e.cost_usd],
+    ["답변 비용", e.cost_usd === null ? "—" : "$" + e.cost_usd],
   ];
   return `<section class="panel full"><div class="panel-title"><h2>회귀 테스트 ${sampleTag(e)}</h2>
       <span class="muted">통과 기준 ${e.min_pass}% ${tag(e.ok ? "pass" : "error", e.ok ? "통과" : "미달")}</span>
     </div>
     <div class="metrics">${metrics.map(([label,value]) => `<div><span>${label}</span><b>${esc(value)}</b></div>`).join("")}</div>
+    ${qualityPanel(e)}
     <div class="info-line">${icon("info",16)}${esc(source)}</div>
     ${e.fallbacks ? `<div class="info-line">${icon("warning",16)}대체 응답 ${e.fallbacks}건 · 모델 연결과 시간 제한을 확인하세요.</div>` : ""}
-    <div class="scroll"><table class="case-table"><thead><tr><th>사례 ID</th><th>판정</th><th>응답 경로</th><th>지연</th><th>토큰</th><th>실패 이유</th></tr></thead>
+    <div class="scroll"><table class="case-table"><thead><tr><th>사례 ID</th><th>판정</th><th>응답 경로</th><th>지연</th><th>토큰</th>${e.judge ? qualityKeys.map(([,label])=>`<th>${label}</th>`).join("") : ""}<th>실패 이유</th></tr></thead>
     <tbody>${e.rows.map((r,i) => `<tr id="case-${i}" class="${r.id === selected ? "highlight" : ""}">
       <td><span class="index">${String(i+1).padStart(2,"0")}</span><code>${esc(r.id)}</code></td>
       <td>${r.failures.length ? tag("error","실패") : tag("pass")}</td>
       <td>${esc(r.mode ?? "—")}</td><td>${r.latency_ms === null ? "—" : r.latency_ms + " ms"}</td>
-      <td>${r.tokens ?? "—"}</td><td>${esc(r.failures.map(f => data.reasons[f]).join(", ") || "—")}</td>
+      <td>${r.tokens ?? "—"}</td>${scoreCells(e,r)}<td>${esc(r.failures.map(f => data.reasons[f]).join(", ") || "—")}</td>
     </tr>`).join("")}</tbody></table></div>
-    <div class="command-pack"><h3>다시 평가하기</h3>${commandRow(evalCommand())}</div>
+    <div class="command-pack"><h3>${e.judge ? "모델과 평가 대상 선택" : "다시 평가하기"}</h3>${commandRow(e.judge ? "llm-dev ai" : evalCommand())}</div>
   </section>`;
 }
 
@@ -484,6 +516,7 @@ function showDialog(title, body, kind = "") {
 function commands() {
   if (!data) return;
   const options = [
+    ["AI 진단과 답변 채점", "llm-dev ai"], ["모델 연결 확인", "llm-dev ai --check"],
     ["상세 진단", "llm-dev doctor --verbose"], ["전체 작업", "llm-dev status --all"],
     ["체크리스트 수정", "llm-dev view --edit --open"], ["예시 응답 평가","llm-dev eval --sample"],
     ["실제 응답 평가",evalCommand()], ["오프라인 보고서","llm-dev report -o review.html"]

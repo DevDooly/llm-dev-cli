@@ -5,13 +5,20 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__, terminal
+from . import __version__, ai_cli, terminal
 from .doctor import diagnose, sarif
 from .evaluation import CASES, evaluate
 from .files import Conflict, ProjectError, as_json, project_root
 from .project import GATES, GUIDES, MODES, PRESETS, STACKS, configure, load_settings
 from .scaffold import plan
 from .tasks import collect, set_task
+
+
+class CommandParser(argparse.ArgumentParser):
+    def error(self, message):
+        if "--api-key" in message or "--key=" in message or "--key " in message:
+            message = "키를 명령줄에 쓰지 마세요. --ask-key 또는 --key-stdin을 사용하세요."
+        super().error(terminal.clean(message))
 
 
 def _directory(parser):
@@ -36,7 +43,7 @@ def _view_options(parser):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = CommandParser(
         prog="llm-dev",
         description="LLM 프로젝트의 시작부터 답변 검증까지, 로컬에서 관리하세요.",
         epilog="빠른 시작  llm-dev init my-service --preset minimal\n"
@@ -80,6 +87,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--strict", action="store_const", dest="fail_on", const="warning", help="경고도 실패 처리"
     )
     doctor.add_argument("--verbose", action="store_true", help="통과 근거와 상세 위치 표시")
+    doctor.add_argument(
+        "--ai",
+        action="store_true",
+        help="모델에 정적 진단 통계와 단계별 집계만 보내 조치 제안 받기",
+    )
+    doctor.add_argument("--save", action="store_true", help="--ai 제안 저장")
+    ai_cli.model_options(doctor)
     _output(doctor, "sarif")
 
     status = commands.add_parser("status", help="단계별 진행률과 다음 작업 보기")
@@ -114,7 +128,20 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument(
         "--no-regressions", action="store_true", help="저장한 기준에서 새 실패가 생기면 실패 처리"
     )
+    run.add_argument(
+        "--judge", action="store_true", help="선택한 모델에 사례와 실제 답변을 보내 품질도 채점"
+    )
+    ai_cli.model_options(run, grading=True)
     _output(run)
+
+    ai = commands.add_parser(
+        "ai",
+        help="모델 연결, 프로젝트 진단과 실제 답변 채점",
+        description="선택한 모델에 진단 통계를 전송합니다. 답변 채점 시에는 질문, 기준, 응답도 전송하며 비용이 발생할 수 있습니다.",
+    )
+    _directory(ai)
+    ai_cli.ai_options(ai)
+    _output(ai)
 
     view = commands.add_parser("view", help="프로젝트 대시보드 열기")
     _directory(view)
@@ -156,6 +183,8 @@ def execute(args: argparse.Namespace) -> int:
 
         demo(args.port, args.open, args.output)
         return 0
+    if ai_cli.prepare(args):
+        return 0
     target = getattr(args, "target", None)
     if target and args.dir:
         raise ProjectError("경로는 위치 인자 또는 --dir 중 하나로 지정하세요.")
@@ -167,6 +196,8 @@ def execute(args: argparse.Namespace) -> int:
     threshold = current.min_pass if current else 100
     output = getattr(args, "format", None)
     code = 0
+    if command == "ai" or (command == "doctor" and args.ai):
+        return ai_cli.run_review(args, root, current)
     if command == "init":
         options = configure(
             root,
@@ -219,6 +250,7 @@ def execute(args: argparse.Namespace) -> int:
             threshold=threshold if args.min_pass is None else args.min_pass,
             save=args.save,
             no_regressions=args.no_regressions,
+            judge=ai_cli.judge(args, ai_cli.connect(args)) if args.judge else None,
         )
         code = int(not data["ok"])
         if output != "json":

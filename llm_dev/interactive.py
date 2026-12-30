@@ -10,6 +10,7 @@ from pathlib import Path
 from . import __version__
 from .files import ProjectError
 from .project import GUIDES
+from .providers import DEFAULTS
 from .terminal import clean, color
 
 
@@ -132,6 +133,72 @@ def number(label: str, default: str) -> str:
         print("  1에서 65535 사이의 번호를 입력하세요.")
 
 
+def ai_setup(args) -> None:
+    args.provider = choose(
+        "진단과 채점에 사용할 모델",
+        [
+            ("ollama", "Ollama  ·  이 컴퓨터의 Gemma 등"),
+            ("openai", "OpenAI"),
+            ("anthropic", "Anthropic Claude"),
+            ("gemini", "Google Gemini"),
+            ("compatible", "사내 서버 또는 OpenAI 호환 모델"),
+        ],
+    )
+    provider = args.provider
+    if provider == "compatible":
+        args.base_url = args.base_url or prompt(
+            "기본 주소", os.getenv("LLM_DEV_BASE_URL", "http://127.0.0.1:1234/v1")
+        )
+        if not args.ask_key and not os.getenv("LLM_DEV_API_KEY"):
+            args.ask_key = (
+                choose("서버 인증", [("none", "키 없이 사용"), ("key", "키 숨김 입력")]) == "key"
+            )
+    if args.model is None:
+        default = os.getenv("LLM_DEV_MODEL") or DEFAULTS[provider][1]
+        if provider == "ollama":
+            default = default or os.getenv("OLLAMA_MODEL", "")
+            print("  모델명을 비워 두면 현재 실행 중이거나 유일한 로컬 모델을 선택합니다.")
+        args.model = prompt("모델 ID", default) or None
+    print("  키를 디스크에 저장하지 않습니다. 유료 모델은 요청별 비용이 발생할 수 있습니다.")
+    if not (
+        args.check
+        or args.judge
+        or args.predictions
+        or args.endpoint
+        or args.strict
+        or args.save
+        or args.cases
+    ):
+        mode = choose(
+            "검토 범위",
+            [
+                ("review", "프로젝트 진단 통계로 개선 제안 받기"),
+                ("live", "프로젝트 진단과 실행 중인 서비스 답변 채점"),
+                ("file", "프로젝트 진단과 저장한 실제 답변 채점"),
+                ("check", "연결과 생성 권한만 확인"),
+            ],
+        )
+        args.check = mode == "check"
+        if mode == "live":
+            args.endpoint = prompt("평가할 서비스 URL", "http://127.0.0.1:8000/ask")
+        if mode == "file":
+            args.predictions = prompt("응답 파일", "evals/predictions.jsonl")
+        if not args.check:
+            args.save = (
+                choose(
+                    "대시보드 결과",
+                    [("no", "터미널에서만 확인"), ("yes", "진단 제안과 평가 결과 저장")],
+                )
+                == "yes"
+            )
+    if args.endpoint or args.predictions or args.judge:
+        print(
+            "  질문, 평가 기준과 실제 답변도 선택한 모델로 보냅니다. 민감한 내용이 있는지 먼저 확인하세요."
+        )
+        if choose("채점을 진행할까요?", [("yes", "진행"), ("no", "취소")]) == "no":
+            raise KeyboardInterrupt
+
+
 def _init(run, directory: str) -> str:
     folder = prompt("새 프로젝트 경로", "./my-rag-service")
     name = prompt("프로젝트 이름", Path(folder).resolve().name)
@@ -189,6 +256,7 @@ def menu(parser, execute) -> int:
                 [
                     ("init", "프로젝트 만들기"),
                     ("doctor", "코드와 설정 진단"),
+                    ("ai", "AI 진단과 답변 품질 채점"),
                     ("status", "체크리스트 확인과 수정"),
                     ("eval", "답변 평가"),
                     ("view", "웹 대시보드"),

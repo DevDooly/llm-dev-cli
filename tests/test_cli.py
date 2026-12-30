@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from llm_dev import __version__
 from llm_dev.cli import build_parser, execute, main
-from llm_dev.interactive import choose, menu
+from llm_dev.interactive import ai_setup, choose, menu
 from tests.support import ProjectTest
 
 
@@ -27,7 +27,7 @@ class CliTests(ProjectTest):
             self.assertIn(__version__ if argv else "llm-dev init", result.stdout.decode("utf-8"))
 
     def test_help_for_all_commands(self):
-        for name in ("init", "doctor", "status", "task", "eval", "view", "demo", "report"):
+        for name in ("init", "doctor", "status", "task", "eval", "ai", "view", "demo", "report"):
             with (
                 self.subTest(name=name),
                 redirect_stdout(io.StringIO()) as out,
@@ -86,6 +86,35 @@ class CliTests(ProjectTest):
             ):
                 main(argv)
             self.assertEqual(e.exception.code, 2)
+
+    def test_ai_menu_builds_one_combined_request_without_secrets(self):
+        options = build_parser().parse_args(["ai"])
+        with (
+            patch.dict(os.environ, {"LLM_DEV_API_KEY": ""}),
+            patch(
+                "llm_dev.interactive.choose",
+                side_effect=["compatible", "key", "live", "yes", "yes"],
+            ),
+            patch(
+                "llm_dev.interactive.prompt",
+                side_effect=["https://company.example/v1", "corp", "http://localhost:8080/ask"],
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            ai_setup(options)
+        self.assertEqual(options.provider, "compatible")
+        self.assertTrue(options.ask_key and options.save)
+        self.assertEqual(options.endpoint, "http://localhost:8080/ask")
+        self.assertNotIn("api_key", vars(options))
+
+    def test_ai_menu_can_cancel_before_sending_answers(self):
+        args = build_parser().parse_args(["ai", "--judge"])
+        with (
+            patch("llm_dev.interactive.choose", side_effect=["openai", "no"]),
+            patch("llm_dev.interactive.prompt", return_value="test-model"),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertRaises(KeyboardInterrupt, ai_setup, args)
 
     def test_number_menu_fallback_and_cancel(self):
         options = [("a", "first"), ("b", "next")]

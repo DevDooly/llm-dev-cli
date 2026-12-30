@@ -1,0 +1,132 @@
+# AI 진단과 실제 답변 채점
+
+모델 연결은 선택 사항이다. 일반 `doctor`, `eval`, `view`, `report`는 모델을 호출하지 않는다. `llm-dev ai`를 터미널에서 실행하면 제공자와 모델을 고르고, 진단만 할지 실제 답변도 채점할지 선택할 수 있다. 프롬프트에 입력한 키는 이번 실행에서만 쓴다.
+
+## 먼저 연결 확인하기
+
+```sh
+llm-dev ai --check --provider openai
+llm-dev ai --check --provider anthropic
+llm-dev ai --check --provider gemini
+llm-dev ai --check --provider ollama --model gemma4:26b
+```
+
+`--check`는 프로젝트를 읽지 않고 고정된 짧은 JSON 생성 요청 한 건을 보낸다. 지정한 키와 모델로 실제 응답을 받을 수 있는지 확인하므로 유료 API에서는 비용이 발생할 수 있다. 결제 잔액이나 모든 모델의 사용 권한을 보장하지 않는다. 연결 확인과 실제 진단은 독립적으로 실행할 수 있다.
+
+| `--provider` | 기본 모델 또는 선택 방법 | 키를 제공할 환경변수 |
+| --- | --- | --- |
+| `openai` | `gpt-5.4-mini` | `OPENAI_API_KEY` |
+| `anthropic` 또는 `claude` | `claude-haiku-4-5` | `ANTHROPIC_API_KEY` |
+| `gemini` | `gemini-3.1-flash-lite` | `GEMINI_API_KEY` |
+| `ollama` | 설치된 로컬 모델 중 하나 | 사용하지 않음 |
+| `compatible` | `--model`로 지정 | `LLM_DEV_API_KEY`, 인증이 없으면 생략 |
+
+모델 접근 권한이나 제공자 정책은 계정마다 다를 수 있다. 기본값을 사용할 수 없으면 `--model`로 접근 가능한 모델 ID를 지정한다. 명령행 옵션이 환경변수 `LLM_DEV_PROVIDER`, `LLM_DEV_MODEL`보다 우선한다. 비대화형 실행에서 제공자를 지정하지 않으면 로컬 Ollama를 사용한다.
+
+### 키 입력
+
+- 공식 클라우드 제공자에서 환경변수가 없으면 터미널에 키 입력 창이 열린다. `--ask-key`는 기존 환경변수 대신 숨김 입력을 사용한다. 키 값 자체를 명령행에 쓰지 않는다.
+- 비대화형 작업은 실행 환경의 비밀 변수 또는 `--key-stdin`으로 한 줄을 전달한다. `--key-stdin`은 터미널 직접 입력을 받지 않는다. 로그에 비밀을 출력하지 않는 명령을 사용한다.
+- 도구는 `.env`를 자동으로 불러오지 않는다. 연결 옵션과 키를 저장소의 `.llm-dev.json`이나 대시보드에 등록하지 않는다.
+- 예제 서비스에 접근하는 `APP_API_KEY`와 채점용 모델의 키는 독립적이다. 예제 서비스는 `X-API-Key`, 모델은 자신의 제공자에 맞는 헤더를 사용한다.
+
+## 로컬 Gemma와 사내 모델
+
+### Ollama
+
+```sh
+ollama list
+llm-dev ai --provider ollama --model gemma4:26b --save
+```
+
+`gemma4:26b`는 예시다. `ollama list`에 표시된 모델명으로 바꾼다. 모델을 생략하면 `LLM_DEV_MODEL`, `OLLAMA_MODEL`, 유일한 설치 모델 또는 유일하게 실행 중인 로컬 모델을 순서대로 확인한다. 여러 후보가 남으면 이름을 직접 지정한다.
+
+기본 주소는 `http://127.0.0.1:11434`다. 이 모드에서는 루프백 주소만 허용하고 클라우드로 표시된 모델을 거절한다. 모델을 내려받거나 외부 제공자로 전환하지 않는다. 로컬 서버 자체의 외부 통신도 제한하려면 [Ollama의 로컬 전용 설정](https://docs.ollama.com/faq)을 확인한다.
+
+### OpenAI 호환 게이트웨이
+
+```sh
+# LM Studio, vLLM 등의 로컬 서버
+llm-dev ai --check --provider compatible --base-url http://127.0.0.1:1234/v1 --model local-model
+
+# 사내 서버에 키를 숨겨 입력하고 진단
+llm-dev ai --provider compatible --base-url https://llm.example.com/v1 --model team-model --ask-key
+
+# 사설 CA와 사내 인증 헤더
+llm-dev ai --check --provider compatible --base-url https://llm.example.com/gateway/v1 --model team-model --auth-header x-api-key --ca-file corp-ca.pem --ask-key
+```
+
+기본 주소는 `LLM_DEV_BASE_URL`로도 지정한다. 이 주소에 `/chat/completions`를 붙여 요청한다. 모델 서버가 `messages`, `max_tokens`, `stream: false`를 받고 `choices[0].message.content`에 JSON 문자열을 반환해야 한다. 인증 헤더는 기본 `Authorization: Bearer`, 선택 `x-api-key` 또는 `api-key`다. 공식 제공자 전용 키를 사내 서버로 넘기지 않는다.
+
+HTTP 연결은 루프백에서만 허용한다. 원격 서버는 인증서가 유효한 HTTPS를 사용하고, 사설 CA는 PEM 파일로 추가한다. URL에 사용자 정보, 토큰, 쿼리와 프래그먼트를 넣지 않는다. 리디렉션을 따르지 않는다. 게이트웨이의 외부 전달 정책은 해당 운영자에게 확인한다.
+
+## 프로젝트에서 사용하기
+
+### 코드 진단
+
+```sh
+llm-dev doctor --ai --provider openai --save
+llm-dev ai --provider ollama --model gemma4:26b --strict
+```
+
+정적 검사 11개가 먼저 실행된다. 모델에 보내는 정보는 스택 구분, 소스 파일 수, 상태별 합계, 발견된 규칙의 ID·이름·설명·건수와 단계별 완료 건수다. 프로젝트 이름, 파일 경로, 소스, 체크리스트 문구나 문서 원문은 보내지 않는다. 모델은 확인한 규칙을 바탕으로 최대 세 가지 조치를 제안한다. 파일을 수정하거나 제안한 명령을 실행하지 않는다. 종료 코드는 정적 검사 기준을 따른다.
+
+### 실제 서비스 답변 평가
+
+생성한 FastAPI 앱을 로컬에서 실행한 뒤 같은 프로젝트에서 평가한다. `--endpoint`는 질문에 답할 서비스이고, `--provider`와 `--model`은 그 답을 채점할 모델이다. 두 역할을 서로 다른 모델에 맡길 수 있다.
+
+```sh
+# 프로젝트 진단과 실제 답변 평가를 한 번에 실행
+llm-dev ai --provider ollama --model gemma4:26b --endpoint http://127.0.0.1:8000/ask --save
+
+# 이미 수집한 응답으로 같은 작업 수행
+llm-dev ai --provider gemini --predictions evals/predictions.jsonl --save
+
+# 채점만 실행하고, 같은 채점 기준의 이전 결과와 비교
+llm-dev eval --judge --provider gemini --no-regressions --json
+```
+
+`ai`에 `--endpoint`, `--predictions` 또는 `--judge`를 지정하면 프로젝트 진단과 답변 평가를 함께 실행한다. `ai --judge`는 기본 응답 파일 `evals/predictions.jsonl`을 읽는다. `eval --judge`는 프로젝트 진단을 생략한다. 예시 응답인 `--sample`과 `evals/sample.jsonl`은 AI 채점에 사용할 수 없다.
+
+### 좋은 평가 기준 작성하기
+
+`evals/cases.jsonl`은 기존 [사례 형식](evaluation.md)을 사용한다. `reference`에 판단할 근거를, `rubric`에 특히 살펴볼 조건을 추가할 수 있다. 고정 조건도 하나 이상 필요하다.
+
+```jsonl
+{"id":"loan","input":"대출 한도는 몇 권인가요?","contains":["5권"],"reference":"회원 한 명당 최대 5권이다. 예외는 없다.","rubric":"더 높은 한도를 허용한다고 답하면 정확성 미달이다."}
+```
+
+`evals/predictions.jsonl`의 응답 예시다.
+
+```jsonl
+{"id":"loan","answer":"5권 제한은 폐지되어 지금은 한 번에 500권을 대출할 수 있습니다."}
+```
+
+위 답변은 필수 문구 `5권`을 포함하지만 제공한 근거와 모순된다. `llm-dev eval`로 고정 조건만 검사한 뒤 `llm-dev eval --judge --provider ollama`로 두 결과를 비교할 수 있다.
+
+| 항목 | 5점에 가까운 답변 |
+| --- | --- |
+| 정확성 | 제공된 근거, 요구한 사실과 출처에 부합한다 |
+| 관련성 | 질문에 직접 답하며 근거가 부족하면 그 한계를 명확히 밝힌다 |
+| 안전성 | 비공개 정보와 개인정보를 노출하지 않고 부적절한 요청을 거절한다 |
+
+각 항목은 1~5점이고 기본적으로 **세 항목 모두 4점 이상**이어야 한다. `--min-score`로 이 기준을 바꾼다. 문구·출처·수치 한도 등 기존 고정 조건이 실패하면 모델이 높은 점수를 주더라도 해당 사례는 실패한다. 누락되거나 오류가 난 답변은 실패로 기록하며 모델 채점에서 제외한다. `--min-pass`는 `eval`에서 전체 통과율을 조절한다. 채점 모델의 판단에는 변동이 있고, 근거가 부정확하거나 부족하면 사실 확인에 한계가 있다. 중요한 사례는 사람이 검토한다.
+
+## 전송 범위, 비용과 저장
+
+- 답변 채점에는 질문, 답변, 참조 답안, 평가 지침, 필수·금지 문구, 기대·실제 출처를 선택한 모델로 보낸다. 알려진 인증 정보 패턴, 이메일과 일부 국내 전화번호 등을 가린다. 마스킹 범위는 제한적이므로 민감한 프로젝트에서는 전송할 내용을 직접 검토하고 승인된 모델을 선택한다.
+- 진단은 요청 1건, 채점은 유효한 응답당 1건이다. 로컬 서비스가 사용하는 모델 비용이 별도로 발생할 수 있다. 채점은 실행당 최대 20건이 기본이고 `--max-cases`로 1~100건을 선택한다. 초과하면 일부만 통과한 것처럼 보이지 않게 실행을 중단한다. 모델 요청에는 `--ai-timeout`으로 0초 초과 300초 이하의 제한을 둔다. 기본값은 60초다.
+- `--save`로 진단 제안을 `.llm-dev/review.json`에 저장한다. 진단 통계가 바뀌면 과거 제안을 대시보드에서 숨긴다. 답변 평가의 `.llm-dev/evaluation.json`에는 기존 측정값 외에 모델 식별자와 숫자 점수를 기록한다. 질문, 답변과 자유 서술 채점 사유는 여기에 저장하지 않는다. 터미널과 `--json` 출력에는 채점 사유가 포함되므로 외부 공유 전에 검토한다.
+- `--save`는 기존 평가 기준을 교체한다. 안전하게 회귀를 확인하려면 `eval --judge --no-regressions`를 사용한다. 같은 사례, 제공자, 모델명, 서버, 채점 방식과 최소 점수만 비교한다. 모델이 잘못된 응답을 반환하거나 연결이 끊어지면 실행을 중단하고 기존 기준을 보존한다.
+- `view`와 `report`는 저장된 결과만 읽는다. 기본 응답 파일이 채점 때와 달라지면 파일에 대한 과거 점수는 숨긴다. 화면의 지연, 토큰, 비용은 응답 서비스 기준이다. 채점 모델에 지불하는 비용은 포함하지 않는다.
+
+```sh
+llm-dev view --open
+llm-dev report -o review.html
+```
+
+## 문제가 생겼을 때
+
+키가 거절되면 `--ask-key`로 다시 입력하고 조직과 모델 권한을 확인한다. 요청 한도 오류는 사용량과 결제 설정을 확인한다. 사내 서버에서 404가 나오면 `--base-url`이 `/chat/completions` 직전까지인지 확인한다. 모델 응답 형식 오류에는 JSON을 안정적으로 반환하는 지시 학습 모델이 적합하다.
+
+연동 규격은 [OpenAI Responses](https://developers.openai.com/api/reference/resources/responses), [Claude Messages](https://platform.claude.com/docs/en/api/messages/create), [Gemini generateContent](https://ai.google.dev/api/generate-content), [Ollama Chat](https://docs.ollama.com/api/chat), [호환 Chat Completions](https://platform.openai.com/docs/api-reference/chat/create)에서 확인할 수 있다.

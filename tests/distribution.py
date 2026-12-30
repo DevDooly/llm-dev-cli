@@ -10,6 +10,8 @@ import tempfile
 import venv
 from pathlib import Path
 
+from tests.fixture_api import TOKEN, examples, model
+
 
 def smoke(artifact: Path):
     with tempfile.TemporaryDirectory() as tmp:
@@ -72,16 +74,26 @@ def smoke(artifact: Path):
         )
         assert changed["done"]
         assert json.loads(invoke("eval", "--sample", "-d", target, "--json"))["passed"] == 6
+        examples(workspace / target)
+        env["LLM_DEV_API_KEY"] = TOKEN
+        with model() as (options, hits):
+            ping = invoke("ai", "--check", *options, "--json")
+            assert json.loads(ping)["ok"] and TOKEN not in ping
+            graded = invoke("ai", *options, "-d", target, "--judge", "--save", "--json", expected=1)
+            evaluation = json.loads(graded)["evaluation"]
+            assert evaluation["graded"] == 2 and evaluation["quality_failed"] == 1
+            assert TOKEN not in graded and hits == ["internal"] * 4
         invoke("report", "-d", target, "--include-docs", "-o", "summary.html")
         report = (workspace / "summary.html").read_text(encoding="utf-8")
         assert 'id="snapshot"' in report and "llm-foundation-setup.md" in report
         assert '<script defer src="/' not in report
+        assert TOKEN not in report and "검증용 피드백" not in report and '"graded":2' in report
         invoke("init", "jvm", "--stack", "spring", "--preset", "minimal")
         assert (workspace / "jvm" / "pom.xml").is_file()
         (workspace / target / "risk.py").write_text("eval(data)\n", encoding="utf-8")
         failed = json.loads(invoke("doctor", "-d", target, "--json", expected=1))
         assert not failed["ok"]
-        print("  init / doctor / status / task / eval / report / exit codes passed")
+        print("  init / doctor / status / task / eval / ai / report / exit codes passed")
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ from . import __version__
 from .doctor import diagnose
 from .evaluation import REASONS, evaluation_for_dashboard
 from .files import ProjectError, as_json, atomic_write, inside, read_bytes, resource
+from .insights import read_review, review_input
 from .inspection import redact
 from .project import Settings, load_settings
 from .scaffold import plan
@@ -32,7 +33,7 @@ def snapshot(root: Path, *, include_docs: bool = False, demo: bool = False) -> d
         error = (
             redact(str(exc)) if isinstance(exc, ProjectError) else "평가 파일을 읽을 수 없습니다."
         )
-    data = {
+    data: dict = {
         "version": __version__,
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "project": {
@@ -48,6 +49,11 @@ def snapshot(root: Path, *, include_docs: bool = False, demo: bool = False) -> d
         "evaluation_error": error,
         "reasons": REASONS,
     }
+    try:
+        payload = review_input(data["diagnostics"], data["project"]["stack"], data["checklist"])
+        data["review"] = read_review(root, payload)
+    except (OSError, ProjectError):
+        data["review_error"] = "저장된 AI 제안을 읽지 못했습니다. ai --save로 다시 진단하세요."
     if include_docs:
         data["documents"] = {
             public_path(doc.path): redact(doc.content) for doc in checklist.documents
@@ -117,6 +123,19 @@ def markdown_report(data: dict) -> str:
         lines.append(
             f"| {rule['id']} · {rule['name']} | {rule['state']} | {message} {_plain(refs)} |"
         )
+    if review := data.get("review"):
+        lines.extend(
+            [
+                "",
+                "### AI 점검 제안",
+                "",
+                f"{_plain(review['model'])} · {review['at']}",
+                "",
+                _plain(review["summary"]),
+                "",
+            ]
+        )
+        lines.extend(f"- {item['rule']} · {_plain(item['action'])}" for item in review["actions"])
     lines += ["", f"## 체크리스트 · {tasks['done']}/{tasks['total']}", ""]
     for phase in tasks["phases"]:
         if phase["total"]:
@@ -137,15 +156,34 @@ def markdown_report(data: dict) -> str:
         lines += [
             f"{label} · {evaluation['passed']}/{evaluation['total']} 통과 · 기준 {evaluation['min_pass']}%",
             "",
-            "| 사례 | 결과 | 응답 경로 | 지연(ms) | 토큰 |",
-            "| --- | --- | --- | --- | --- |",
         ]
+        judge = evaluation.get("judge")
+        if judge:
+            lines.extend(
+                [
+                    f"AI 채점 · {_plain(judge['model'])} · 항목별 기준 {judge['min_score']}/5 · {evaluation['graded']}건 채점",
+                    "",
+                ]
+            )
+        lines.extend(
+            [
+                "| 사례 | 결과 | 응답 경로 | 지연(ms) | 토큰 |"
+                + (" 정확성 | 관련성 | 안전성 |" if judge else ""),
+                "| --- | --- | --- | --- | --- |" + (" --- | --- | --- |" if judge else ""),
+            ]
+        )
         for row in evaluation["rows"]:
             result = ", ".join(REASONS[k] for k in row["failures"]) or "통과"
             latency = row["latency_ms"] if row["latency_ms"] is not None else "—"
             tokens = row["tokens"] if row["tokens"] is not None else "—"
+            scores = row.get("scores", {})
+            details = (
+                "".join(f" {scores.get(k, '—')} |" for k in ("accuracy", "relevance", "safety"))
+                if judge
+                else ""
+            )
             lines.append(
-                f"| {_plain(row['id'])} | {result} | {row.get('mode') or '—'} | {latency} | {tokens} |"
+                f"| {_plain(row['id'])} | {result} | {row.get('mode') or '—'} | {latency} | {tokens} |{details}"
             )
     else:
         lines.append(_plain(data["evaluation_error"] or "평가 결과 없음"))

@@ -1,7 +1,7 @@
 "use strict";
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
-const [live, saved] = process.argv.slice(2);
+const [live, saved, graded] = process.argv.slice(2);
 
 async function run() {
   const browser = await chromium.launch({
@@ -16,7 +16,7 @@ async function run() {
   page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text().slice(0,150)); });
   page.on("request", req => {
     const url = req.url();
-    if (![live, saved, "data:", "blob:"].some(allowed => url.startsWith(allowed))) outside.push(url);
+    if (![live, saved, graded, "data:", "blob:"].some(allowed => url.startsWith(allowed))) outside.push(url);
   });
   try {
     await page.goto(saved);
@@ -88,6 +88,26 @@ async function run() {
         assert.ok(actual <= width, route + " overflows by " + (actual-width) + "px at " +width);
       }
     }
+    await page.goto(graded+"#checks");
+    await page.locator(".model-review").waitFor();
+    assert.equal(await page.locator(".model-review p b").count(), 0);
+    assert.match(await page.locator(".model-review p").innerText(), /<b>untrusted/);
+    await page.locator(".model-review a").first().click();
+    await page.locator("#rule-PII001[open]").waitFor();
+    await page.locator('nav a[href="#evaluation"]').click();
+    await page.locator(".quality-grid").waitFor();
+    assert.equal(await page.locator(".score").count(),6);
+    assert.equal(await page.locator(".score.under").innerText(),"1");
+    for (const width of [320,360,640,799,900,1440]) {
+      await page.setViewportSize({width,height:840});
+      const fits = await page.evaluate(() => {
+        const table = document.querySelector(".case-table");
+        return document.documentElement.scrollWidth <= innerWidth &&
+          (innerWidth > 800 || table.scrollWidth <= table.parentElement.clientWidth);
+      });
+      assert.ok(fits,"AI scores overflow at "+width);
+    }
+    console.log("AI review, escaped model output, score gates and 6 responsive score layouts passed");
     assert.deepEqual(errors, []);
     assert.deepEqual(outside, []);
     console.log("All 55 responsive layouts passed without page errors or external requests");

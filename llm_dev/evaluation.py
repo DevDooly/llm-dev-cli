@@ -7,6 +7,7 @@ import math
 import os
 import re
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,6 +22,7 @@ from .files import (
     parse_object,
     read_bytes,
 )
+from .insights import DIMENSIONS, Judge, valid_profile, valid_scores
 from .inspection import redact
 
 CASES = "evals/cases.jsonl"
@@ -33,6 +35,7 @@ LIMITS = tuple("max_" + metric for metric in METRICS)
 ASSERTIONS = ("equals", "contains", "excludes", "sources", "allowed_modes", *LIMITS)
 ID = re.compile(r"[\w.-]{1,64}")
 REASONS = {
+    "quality": "모델 품질 기준 미달",
     "allowed_modes": "응답 경로 불일치",
     "missing": "응답 누락",
     "http": "HTTP 오류",
@@ -76,10 +79,15 @@ def _valid_row(row: dict, case: bool) -> bool:
     ):
         return False
     if case:
-        if row.keys() - {"id", "input", *ASSERTIONS} or not row.keys() & set(ASSERTIONS):
+        if row.keys() - {"id", "input", "reference", "rubric", *ASSERTIONS} or not row.keys() & set(
+            ASSERTIONS
+        ):
             return False
         if not isinstance(row.get("input"), str) or not row["input"].strip():
             return False
+        for key in ("reference", "rubric"):
+            if key in row and (not isinstance(row[key], str) or not row[key].strip()):
+                return False
         if "equals" in row and not isinstance(row["equals"], str):
             return False
         for key in ("contains", "excludes", "allowed_modes"):
@@ -127,7 +135,10 @@ def load_rows(path: Path, *, case: bool = False) -> dict[str, dict]:
     return items
 
 
-def compare(case: dict, result: dict | None, error: str | None = None) -> dict:
+def compare(
+    case: dict, result: dict | None, error: str | None = None, *, judge: Judge | None = None
+) -> dict:
+    grading: dict = {}
     failures = []
     if result is None:
         failures.append(error or "missing")
@@ -153,7 +164,13 @@ def compare(case: dict, result: dict | None, error: str | None = None) -> dict:
                     failures.append(metric)
                 elif result[metric] > case[limit]:
                     failures.append(limit)
+        if judge:
+            scores, reason = judge.rate(case, result)
+            grading = {"scores": scores, "feedback": reason}
+            if min(scores.values()) < judge.min_score:
+                failures.append("quality")
     return {
+        **grading,
         "id": case["id"],
         "failures": failures,
         "mode": (result or {}).get("mode"),
@@ -192,7 +209,7 @@ class LocalEndpoint:
         self.path = endpoint.path or "/"
         self.timeout = timeout
 
-    def request(self, case: dict) -> dict:
+    def request(self, case: dict, judge: Judge | None = None) -> dict:
         start = time.monotonic()
         connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:
@@ -224,7 +241,6 @@ class LocalEndpoint:
             result.update(id=case["id"], latency_ms=elapsed)
             if not _valid_row(result, False):
                 return compare(case, None, "invalid")
-            return compare(case, result)
         except TimeoutError:
             return compare(case, None, "timeout")
         except (OSError, http.client.HTTPException):
@@ -233,10 +249,31 @@ class LocalEndpoint:
             return compare(case, None, "invalid")
         finally:
             connection.close()
+        # Do not confuse a judge failure with a response problem in the tested service.
+        return compare(case, result, judge=judge)
+
+
+def _quality(rows: list[dict], profile: dict | None) -> dict:
+    if not profile:
+        return {}
+    scores = [r["scores"] for r in rows if "scores" in r]
+    return {
+        "judge": {key: profile[key] for key in ("provider", "model", "min_score", "rubric")},
+        "graded": len(scores),
+        "means": {k: round(sum(s[k] for s in scores) / len(scores), 2) for k in DIMENSIONS}
+        if scores
+        else {},
+        "quality_failed": sum("quality" in r["failures"] for r in rows),
+    }
 
 
 def summarize(
-    rows: list[dict], *, source: str, threshold: int, previous: list[dict] | None = None
+    rows: list[dict],
+    *,
+    source: str,
+    threshold: int,
+    previous: list[dict] | None = None,
+    profile: dict | None = None,
 ) -> dict:
     passed = sum(not row["failures"] for row in rows)
     times = sorted(r["latency_ms"] for r in rows if r["latency_ms"] is not None)
@@ -245,6 +282,7 @@ def summarize(
     regressed = [r["id"] for r in rows if r["failures"] and before.get(r["id"]) is True]
     recovered = [r["id"] for r in rows if not r["failures"] and before.get(r["id"]) is False]
     return {
+        **_quality(rows, profile),
         "source": source,
         "passed": passed,
         "total": len(rows),
@@ -277,6 +315,9 @@ def _load_saved(raw: bytes | None, cases: dict) -> dict | None:
     if saved.get("suite") != _suite(cases):
         return None
     rows = saved.get("rows")
+    profile = saved.get("judge")
+    if profile is not None and not valid_profile(profile):
+        raise ProjectError("저장된 채점 기준을 확인하세요.")
     if (
         saved.get("source") not in ("endpoint", "file")
         or not isinstance(saved.get("at"), str)
@@ -286,11 +327,16 @@ def _load_saved(raw: bytes | None, cases: dict) -> dict | None:
     ):
         raise ProjectError(f"저장된 평가 형식을 확인하세요. {SAVED}")
     for row, name in zip(rows, cases, strict=True):
+        fields = {"id", "failures", "mode", *METRICS}
         if isinstance(row, dict):
             row.setdefault("mode", None)
+            if "scores" in row:
+                fields.add("scores")
+                if not profile or not valid_scores(row["scores"]):
+                    raise ProjectError("저장된 모델 점수를 확인하세요.")
         if (
             not isinstance(row, dict)
-            or set(row) != {"id", "failures", "mode", *METRICS}
+            or set(row) != fields
             or row["mode"] not in (*ANSWER_MODES, None)
             or row["id"] != name
             or not _strings(row["failures"])
@@ -298,6 +344,16 @@ def _load_saved(raw: bytes | None, cases: dict) -> dict | None:
             or any(row[key] is not None and not _number(row[key], key) for key in METRICS)
         ):
             raise ProjectError(f"저장된 평가 항목이 잘못됐습니다. {SAVED}")
+        if ("quality" in row["failures"]) != bool(
+            profile and "scores" in row and min(row["scores"].values()) < profile["min_score"]
+        ):
+            raise ProjectError("저장된 채점 판정과 점수가 일치하지 않습니다.")
+        if (
+            profile
+            and "scores" not in row
+            and not set(row["failures"]) & {"missing", "invalid", "connection", "http", "timeout"}
+        ):
+            raise ProjectError("저장된 모델 점수가 누락됐습니다.")
     return saved
 
 
@@ -310,7 +366,62 @@ def _input(root: Path, filename: str) -> Path:
     return inside(root, relative)
 
 
-def evaluate(
+@dataclass
+class EvaluationPlan:
+    """Validated local inputs, captured before the first paid inference."""
+
+    root: Path
+    cases: dict[str, dict]
+    source: str
+    results: dict[str, dict] | None
+    client: LocalEndpoint | None
+    threshold: int
+    judge: Judge | None
+    before: bytes | None
+    previous: list[dict] | None
+    save: bool
+    no_regressions: bool
+
+    def run(self) -> dict:
+        source, cases, results = self.source, self.cases, self.results
+        judge = self.judge
+        profile = judge.profile() if judge else None
+        if self.client:
+            rows = [
+                self.client.request(case, judge) if judge else self.client.request(case)
+                for case in cases.values()
+            ]
+        else:
+            assert results is not None
+            rows = [compare(case, results.get(key), judge=judge) for key, case in cases.items()]
+        data = summarize(
+            rows,
+            source=source,
+            threshold=self.threshold,
+            previous=self.previous,
+            profile=profile,
+        )
+        if self.no_regressions and data["regressed"]:
+            data["ok"] = False
+        data["saved"] = False
+        if self.save and (not self.no_regressions or data["ok"]):
+            path = inside(self.root, SAVED)
+            snapshot: dict = {
+                "suite": _suite(cases),
+                "source": source,
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "rows": [{k: v for k, v in r.items() if k != "feedback"} for r in rows],
+            }
+            if profile:
+                snapshot["judge"] = profile
+                if results is not None and source == "file":
+                    snapshot["predictions_digest"] = _suite(results)
+            atomic_write(path, (as_json(snapshot) + "\n").encode(), expected=self.before)
+            data["saved"] = True
+        return data
+
+
+def prepare_evaluation(
     root: Path,
     *,
     cases_path: str = CASES,
@@ -321,48 +432,59 @@ def evaluate(
     threshold: int = 100,
     save: bool = False,
     no_regressions: bool = False,
-) -> dict:
+    judge: Judge | None = None,
+) -> EvaluationPlan:
     if not 0 <= threshold <= 100:
         raise ProjectError("--min-pass는 0~100 사이여야 합니다.")
     if predictions is not None and _input(root, predictions) == inside(root, SAMPLE):
         sample = True
+    if sample and judge:
+        raise ProjectError(
+            "예시 응답은 모델로 채점하지 않습니다. 실제 응답 파일 또는 --endpoint를 지정하세요."
+        )
     if sample and (save or no_regressions):
         raise ProjectError("예시 응답은 기준 결과로 저장하거나 비교할 수 없습니다.")
     cases = load_rows(_input(root, cases_path), case=True)
+    if judge and len(cases) > judge.max_cases:
+        raise ProjectError(
+            f"채점 한도 {judge.max_cases}건을 초과했습니다. 예상 비용을 확인하고 --max-cases를 지정하세요."
+        )
+    profile = judge.profile() if judge else None
     before = None if sample else _read_saved(root)
     previous = _load_saved(before, cases)
+    if previous and previous.get("judge") != profile:
+        previous = None
     if no_regressions and not previous:
-        raise ProjectError("같은 사례의 기준 결과가 필요합니다. 먼저 eval --save를 실행하세요.")
+        raise ProjectError(
+            "같은 사례와 채점 기준으로 저장한 결과가 필요합니다. 먼저 eval --save를 실행하세요."
+        )
+    client = None
+    results = None
     if endpoint is not None:
         client = LocalEndpoint(endpoint, timeout)
-        rows = [client.request(case) for case in cases.values()]
         source = "endpoint"
     else:
         source = "sample" if sample else "file"
         results = load_rows(_input(root, SAMPLE if sample else predictions or PREDICTIONS))
         if results.keys() - cases.keys():
             raise ProjectError("평가 사례에 없는 응답 id가 포함되어 있습니다.")
-        rows = [compare(case, results.get(key)) for key, case in cases.items()]
-    data = summarize(
-        rows,
-        source=source,
-        threshold=threshold,
-        previous=previous["rows"] if previous is not None else None,
+    return EvaluationPlan(
+        root,
+        cases,
+        source,
+        results,
+        client,
+        threshold,
+        judge,
+        before,
+        previous["rows"] if previous else None,
+        save,
+        no_regressions,
     )
-    if no_regressions and data["regressed"]:
-        data["ok"] = False
-    data["saved"] = False
-    if save and (not no_regressions or data["ok"]):
-        path = inside(root, SAVED)
-        snapshot = {
-            "suite": _suite(cases),
-            "source": source,
-            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "rows": rows,
-        }
-        atomic_write(path, (as_json(snapshot) + "\n").encode(), expected=before)
-        data["saved"] = True
-    return data
+
+
+def evaluate(root: Path, **options) -> dict:
+    return prepare_evaluation(root, **options).run()
 
 
 def evaluation_for_dashboard(root: Path, threshold: int) -> dict | None:
@@ -370,11 +492,19 @@ def evaluation_for_dashboard(root: Path, threshold: int) -> dict | None:
     if not inside(root, CASES).is_file():
         return None
     cases = load_rows(inside(root, CASES), case=True)
-    if inside(root, PREDICTIONS).is_file():
-        return evaluate(root, threshold=threshold)
     saved = _load_saved(_read_saved(root), cases)
+    predictions = inside(root, PREDICTIONS)
+    if predictions.is_file() and (
+        not saved
+        or not saved.get("judge")
+        or saved["source"] == "file"
+        and saved.get("predictions_digest") != _suite(load_rows(predictions))
+    ):
+        return evaluate(root, threshold=threshold)
     if saved:
-        data = summarize(saved["rows"], source=saved["source"], threshold=threshold)
+        data = summarize(
+            saved["rows"], source=saved["source"], threshold=threshold, profile=saved.get("judge")
+        )
         data["at"] = saved["at"]
         return data
     if inside(root, SAMPLE).is_file():

@@ -1,11 +1,17 @@
 """Optional browser checks. Run with python -m tests.browser after installing Playwright for Node."""
 
+import io
+import os
 import subprocess
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
+from llm_dev.cli import main as cli
 from llm_dev.dashboard import export_report, seed_demo
 from llm_dev.tasks import collect
+from tests.fixture_api import TOKEN, examples, model
 from tests.test_dashboard import running
 
 
@@ -15,6 +21,18 @@ def main():
         seed_demo(root)
         report = Path(temp) / "report.html"
         export_report(root, str(report), "html", include_docs=True, demo=True)
+        graded_root = Path(temp) / "graded"
+        seed_demo(graded_root)
+        examples(graded_root)
+        graded = Path(temp) / "graded.html"
+        with (
+            model() as (options, hits),
+            patch.dict(os.environ, {"LLM_DEV_API_KEY": TOKEN}),
+            redirect_stdout(io.StringIO()),
+        ):
+            assert cli(["ai", *options, "--judge", "--save", "--json", "-d", str(graded_root)]) == 1
+            assert hits == ["internal"] * 3
+        export_report(graded_root, str(graded), "html", demo=True)
         previous = collect(root).summary()
         with running(root, True) as server:
             subprocess.run(
@@ -23,6 +41,7 @@ def main():
                     str(Path(__file__).with_suffix(".cjs")),
                     f"http://127.0.0.1:{server.server_port}/",
                     report.as_uri(),
+                    graded.as_uri(),
                 ],
                 check=True,
                 timeout=120,

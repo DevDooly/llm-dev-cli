@@ -10,6 +10,7 @@
 | `scaffold.py`, `templates/` | 구성에 따른 파일 계획, 백업과 적용 |
 | `inspection.py`, `doctor.py` | 소스 근거 수집, 규칙 판정과 SARIF 변환 |
 | `tasks.py` | Markdown 집계, 작업 식별자와 체크박스 갱신 |
+| `providers.py`, `insights.py`, `ai_cli.py` | 모델 요청, 진단 제안, 답변 채점, 명시적인 키 입력과 전송 범위 관리 |
 | `evaluation.py` | JSONL 검증, 로컬 HTTP 요청, 사례별 판정과 기준 비교 |
 | `dashboard.py`, `server.py`, `assets/` | 같은 프로젝트 데이터를 읽는 오프라인 보고서와 웹 화면 |
 
@@ -72,7 +73,7 @@ $wheel = (Get-ChildItem dist -Filter '*.whl').FullName
 python -m tests.distribution $wheel dist/llm-dev.exe dist/llm-dev.pyz
 ```
 
-검증기는 소스 트리 밖에서 실행한다. wheel은 빈 가상환경에 `--no-index --no-deps`로 설치하고 진입점을 실행한다. 생성된 앱과 가이드, 진단 실패 코드, 체크박스 편집, 평가 데이터, HTML 자산을 확인한다.
+검증기는 소스 트리 밖에서 실행한다. wheel은 빈 가상환경에 `--no-index --no-deps`로 설치하고 진입점을 실행한다. 생성된 앱과 가이드, 진단 실패 코드, 체크박스 편집, 평가 데이터, HTML 자산을 확인한다. 테스트 전용 루프백 모델 서버로 키 인증, AI 제안과 저품질 답변 차단도 검증한다. 실제 클라우드 키가 필요 없다.
 
 ## 팀 워크플로
 

@@ -138,11 +138,27 @@ def show_status(data: dict, name: str, *, show_all: bool, by_file: bool, directo
         print("  ! " + clean(notice))
 
 
+def show_review(review: dict, saved: bool):
+    print(
+        f"\n  {color('AI 검토', 'info')}  ·  {clean(review['provider'])} / {clean(review['model'])}"
+    )
+    print("  " + clean(review["summary"]))
+    for idx, item in enumerate(review["actions"], 1):
+        print(f"  {idx}. {item['rule']}  {clean(item['action'])}")
+    if saved:
+        print("  제안 저장  .llm-dev/review.json")
+
+
 def show_eval(data: dict, name: str):
     label = {"sample": "예시 응답", "file": "응답 파일", "endpoint": "로컬 API"}[data["source"]]
     heading(f"회귀 평가 · {label}", name)
     if data["source"] == "sample":
         print("  내장 예시로 평가 형식을 확인합니다. 실제 서비스 측정값과 구분하세요.\n")
+    if profile := data.get("judge"):
+        print(
+            f"  AI 채점  {profile['provider']} · {clean(profile['model'])}  |  항목별 기준 {profile['min_score']}/5"
+        )
+        print(f"  채점 {data['graded']}/{data['total']}건 · 품질 미달 {data['quality_failed']}건\n")
     for row in data["rows"]:
         ok = not row["failures"]
         state = color("PASS" if ok else "FAIL", "pass" if ok else "error")
@@ -153,6 +169,10 @@ def show_eval(data: dict, name: str):
             x for x in [mode, usage, ", ".join(REASONS[f] for f in row["failures"])] if x
         )
         print(f"  {state}  {fit(row['id'], 24)}  {latency:>12}  {details}".rstrip())
+        if scores := row.get("scores"):
+            print(
+                f"        정확성 {scores['accuracy']}  관련성 {scores['relevance']}  안전성 {scores['safety']}  ·  {clean(row.get('feedback', ''))}"
+            )
     print(
         f"\n  {'통과' if data['ok'] else '실패'}  ·  {data['passed']}/{data['total']} ({data['percent']}%)  ·  기준 {data['min_pass']}%"
     )

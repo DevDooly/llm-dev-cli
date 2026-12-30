@@ -433,3 +433,48 @@ dialog .muted { font-size:12px; }
   .eval-card { min-height:290px; }
   .reader,.scroll { overflow:visible; }
 }
+
+.model-review { padding:18px 20px; margin:15px 0 22px; background:var(--accent-soft); border-radius:12px; overflow-wrap:anywhere; }
+.model-caption { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 18px; }
+.model-caption strong { font-size:15px; color:var(--accent); }
+.model-caption span,.quality-grid span,.quality-grid small { color:var(--muted); font-weight:500; font-size:12px; }
+.model-review p { color:var(--body); line-height:1.65; margin:7px 0 0; }
+.model-review a { display:flex; align-items:center; gap:12px; padding:12px 14px; margin-top:10px; border-radius:8px; background:var(--panel); line-height:1.5; }
+.model-review a span { flex:1; }
+.model-review code,.model-review a:hover { color:var(--accent); }
+.quality-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px; margin-top:14px; }
+.quality-grid > div { display:grid; gap:5px; }
+.quality-grid b { font-size:21px; }
+.quality-grid progress,.quality-grid progress::-webkit-progress-bar { background:var(--panel); }
+.quality-grid progress::-webkit-progress-value { background:var(--accent); }
+.score { display:inline-block; padding:3px 9px; border-radius:6px; font-weight:650; color:var(--body); background:var(--soft); }
+.score.under { color:var(--red); background:var(--red-bg); }
+@media (max-width:560px) {
+  .model-review { padding:13px; font-size:13px; }
+  .model-review a { flex-wrap:wrap; gap:4px 8px; }
+  .model-review a span { flex:1 1 100%; order:2; }
+  .model-review a svg { margin-left:auto; }
+  .quality-grid { gap:10px; }
+  .quality-grid b { font-size:18px; }
+}
+
+@media screen and (max-width:800px) {
+  .case-table,.case-table tbody { display:block; min-width:0; width:100%; }
+  .case-table thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+  .case-table tr { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 6px; padding:15px 12px; border:1px solid var(--line); border-radius:12px; margin:10px 0; }
+  .case-table td,.case-table td:first-child,.case-table td:last-child { border:0; padding:0; min-width:0; width:auto; white-space:normal; font-size:13px; }
+  .case-table td:first-child { grid-column:span 2; align-self:center; }
+  .case-table td:nth-child(2) { text-align:right; }
+  .case-table td:first-child code { overflow-wrap:anywhere; }
+  .case-table .index { margin-right:6px; }
+  .case-table td:nth-child(n+3)::before { display:block; color:var(--muted); font-size:11px; margin-bottom:3px; }
+  .case-table td:nth-child(3)::before { content:"응답 경로"; }
+  .case-table td:nth-child(4)::before { content:"지연"; }
+  .case-table td:nth-child(5)::before { content:"토큰"; }
+  .case-table td:nth-child(6):not(:last-child)::before { content:"정확성"; }
+  .case-table td:nth-child(7)::before { content:"관련성"; }
+  .case-table td:nth-child(8)::before { content:"안전성"; }
+  .case-table td:last-child { grid-column:1 / -1; color:var(--red); }
+  .case-table td:last-child::before { content:"실패 이유"; }
+  .case-table tr:not(:has(.tag.error)) td:last-child { display:none; }
+}
