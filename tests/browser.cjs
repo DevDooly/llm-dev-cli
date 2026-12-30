@@ -14,15 +14,16 @@ async function exerciseLauncher(page) {
     // A successful switch immediately discards the previous document.
     if (!changed) assert.deepEqual(await response.json(), {changed:false});
   }
-  const sizes = [320,360,390,535,650,741,800,901,1040,1200,1440];
+  const sizes = [320,360,390,535,536,640,641,650,651,740,741,800,899,900,901,1040,
+    1100,1101,1180,1181,1200,1440];
   async function layouts() {
     for (const width of sizes) {
       await page.setViewportSize({width,height:800});
-      const fits = await page.evaluate(() => {
+      const overflow = await page.evaluate(() => {
         const nav = document.querySelector(".navrow");
-        return document.documentElement.scrollWidth <= innerWidth && nav.scrollWidth <= nav.clientWidth+1;
+        return {page:document.documentElement.scrollWidth-innerWidth,nav:nav.scrollWidth-nav.clientWidth};
       });
-      assert.ok(fits,"launcher exceeds viewport at "+width);
+      assert.ok(overflow.page <= 0 && overflow.nav <= 1, "launcher overflow at "+width+"px "+JSON.stringify(overflow));
     }
   }
   await page.goto(launcher + "#ai");
@@ -78,7 +79,7 @@ async function exerciseLauncher(page) {
   await page.click('[data-action="shutdown"]');
   await page.getByText("대시보드를 종료했습니다").waitFor();
   assert.equal(await page.locator('nav a,[data-action="choose"],[data-action="quit"]').count(),0);
-  console.log("Launcher, cancellation, project-specific AI, folder switch, shutdown and 22 layouts passed");
+  console.log("Launcher, cancellation, project-specific AI, folder switch, shutdown and "+sizes.length*2+" layouts passed");
 }
 
 async function exerciseAI(page) {
