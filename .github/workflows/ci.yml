@@ -34,7 +34,11 @@ jobs:
       - run: python -m tests.distribution dist/llm-dev.pyz
 
   distribution:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -44,9 +48,19 @@ jobs:
       - run: python -m pip install -U pip setuptools build wheel pyinstaller
       - run: python tools/package.py --dist --native
       - shell: pwsh
+        if: runner.os == 'Windows'
         run: |
           $wheel = (Get-ChildItem dist -Filter '*.whl').FullName
           python -m tests.distribution $wheel dist/llm-dev.exe
+      - name: Verify Finder and command-line packages
+        if: runner.os == 'macOS'
+        run: |
+          cd dist
+          ditto -x -k llm-dev-macos-*.zip unpacked
+          codesign --verify --strict unpacked/llm-dev.app
+          tar -xzf llm-dev-macos-*.tar.gz -C unpacked
+          cd ..
+          python -m tests.distribution dist/*.whl dist/unpacked/llm-dev dist/unpacked/llm-dev.app/Contents/MacOS/llm-dev
 
   templates:
     runs-on: ubuntu-latest

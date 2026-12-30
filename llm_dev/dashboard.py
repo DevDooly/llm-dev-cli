@@ -63,7 +63,7 @@ def snapshot(root: Path, *, include_docs: bool = False, demo: bool = False) -> d
 
 def html_report(data: dict) -> str:
     """Embed JSON as inert data. Escape HTML delimiters even in attribute-like inputs."""
-    data = {key: value for key, value in data.items() if key not in ("ai", "edit_key")}
+    data = {key: value for key, value in data.items() if key not in ("ai", "edit_key", "workspace")}
     payload = (
         as_json(data, compact=True)
         .replace("&", r"\u0026")

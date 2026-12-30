@@ -429,5 +429,5 @@ const webAI = (() => {
     }
     if (active) stop(true);
   });
-  return {body, mount, update};
+  return {body, mount, update, busy: () => Boolean(active), reset: () => { result = null; }};
 })();

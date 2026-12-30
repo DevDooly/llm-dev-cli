@@ -13,6 +13,7 @@
 | `providers.py`, `insights.py`, `ai_cli.py` | 모델 요청, 진단 제안, 답변 채점, 명시적인 키 입력과 전송 범위 관리 |
 | `evaluation.py` | JSONL 검증, 로컬 HTTP 요청, 사례별 판정과 기준 비교 |
 | `dashboard.py`, `server.py`, `assets/` | 같은 프로젝트 데이터를 읽는 오프라인 보고서와 웹 화면 |
+| `desktop.py`, `tools/launcher.py` | 운영체제 폴더 선택 창, 기본 브라우저 실행, 배포 실행 파일 시작 방식 |
 | `web_ai.py`, `assets/ai.js` | 루프백 전용 모델 목록 조회, 요청 검증, 작업 진행률과 중단, 진단과 평가 |
 
 실행 진입점은 `llm_dev.cli:main`이다. 대화형 메뉴도 선택을 CLI 인자로 변환해 같은 함수를 사용한다. 데이터베이스가 필요 없다. 프로젝트 설정과 검토 기록, 평가 사례는 저장소에서 검토할 수 있다. 백업과 개인 평가 기준은 프로젝트의 `.llm-dev/`에 남는다.
@@ -67,7 +68,9 @@ python -m pip install -U pip setuptools wheel build pyinstaller
 python tools/package.py --dist --native
 ```
 
-`dist/`에 zipapp, wheel, 소스 배포판, 현재 플랫폼용 PyInstaller 실행 파일과 SHA256SUMS가 생성된다. 실행 파일은 빌드한 운영체제·아키텍처에서 사용한다. 스크립트는 코드 서명과 게시를 수행하지 않는다. 표준 CPython의 별도 가상환경에서 빌드하고 Python 패키지와 실행 파일을 각각 확인한다. 배포 검사에서는 운영체제에서 신뢰하는 공개 인증서가 있으면 그중 하나로 추가 CA 로딩과 TLS 초기화도 검사한다.
+`dist/`에 zipapp, wheel, 소스 배포판, 현재 플랫폼용 PyInstaller 실행 파일과 SHA256SUMS가 생성된다. Windows 빌드에는 Tk가 포함된 표준 CPython을 사용한다. macOS에서는 같은 실행 파일로 CLI용 tar.gz와 Finder용 앱 ZIP을 만든다. 앱은 `codesign`으로 임시 서명한다. 게시자 인증서 서명, 공증과 릴리스 게시는 별도 단계다. 브라우저 테스트 환경에서 `node tools/icons.cjs`로 대시보드 로고를 기반으로 한 실행 파일 아이콘을 다시 만들 수 있다.
+
+배포 검사는 인자 없이 실행한 네이티브 파일이 테스트용 브라우저에 전달한 주소, 빈 초기 상태와 종료 API를 확인한다. 운영체제에서 신뢰하는 공개 인증서가 있으면 그중 하나로 추가 CA 로딩과 TLS 초기화도 검사한다. 브라우저 검사는 운영체제 선택 창의 반환값만 대체해서 취소, 서로 다른 폴더의 실제 진단, AI 평가와 전환 시 입력값 초기화를 검증한다.
 
 ```powershell
 $wheel = (Get-ChildItem dist -Filter '*.whl').FullName

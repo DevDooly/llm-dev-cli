@@ -1,7 +1,85 @@
 "use strict";
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
-const [live, saved, graded, editable, modelURL] = process.argv.slice(2);
+const [live, saved, graded, editable, modelURL, launcher] = process.argv.slice(2);
+
+async function exerciseLauncher(page) {
+  const choose = page.locator('[data-action="choose"]');
+  async function pick(changed) {
+    const pending = page.waitForResponse(r => r.url().endsWith("/api/project/select"));
+    await choose.click();
+    const response = await pending;
+    assert.equal(response.request().postData(), "{}");
+    assert.equal(response.status(),200);
+    // A successful switch immediately discards the previous document.
+    if (!changed) assert.deepEqual(await response.json(), {changed:false});
+  }
+  const sizes = [320,360,390,535,650,741,800,901,1040,1200,1440];
+  async function layouts() {
+    for (const width of sizes) {
+      await page.setViewportSize({width,height:800});
+      const fits = await page.evaluate(() => {
+        const nav = document.querySelector(".navrow");
+        return document.documentElement.scrollWidth <= innerWidth && nav.scrollWidth <= nav.clientWidth+1;
+      });
+      assert.ok(fits,"launcher exceeds viewport at "+width);
+    }
+  }
+  await page.goto(launcher + "#ai");
+  await page.locator(".launch").waitFor();
+  assert.equal(await page.locator("nav a,#ai-form").count(),0);
+  assert.equal(await choose.innerText(),"프로젝트 폴더 선택");
+  await page.keyboard.press("Control+k");
+  assert.equal(await page.locator("dialog[open]").count(),0);
+  await layouts();
+  await page.click('[data-action="theme"]');
+  assert.equal(await page.getAttribute("html","data-theme"),"dark");
+  await pick(false);
+  await page.getByText("폴더 선택을 취소했습니다.").waitFor();
+  await pick(true);
+  await page.locator(".overview-grid").waitFor();
+  assert.equal(await page.innerText("h1"),"첫 프로젝트");
+  assert.equal(await choose.innerText(),"폴더 변경");
+  assert.equal(await page.locator(".check-toggle").count(),0);
+  assert.equal(await page.getAttribute("html","data-theme"),"dark");
+  await layouts();
+  await page.click('nav a[href="#docs"]');
+  await page.locator('#doc-body h2').waitFor();
+  assert.match(await page.innerText("#doc-body"),/First project/);
+  await page.click('nav a[href="#checks"]');
+  await page.locator("#rule-RUN001 .error").waitFor();
+  await page.click('a[href="#ai?mode=review"]');
+  await page.selectOption("#ai-provider","compatible");
+  await page.fill("#ai-base",modelURL);
+  await page.fill("#ai-key","fixture-only-access");
+  await page.fill("#ai-model","internal");
+  await page.check('[name="mode"][value="both"]');
+  await page.check('[name="source"][value="file"]');
+  await page.click("#ai-run");
+  await page.locator("#ai-result .model-review").nth(1).waitFor();
+  assert.equal(await page.locator("#ai-result .model-review").count(),2);
+  assert.match(await page.innerText("#ai-result"),/검증용 피드백/);
+  await page.fill("#ai-key","fixture-only-access");
+  await pick(false);
+  assert.equal(await page.inputValue("#ai-key"),"fixture-only-access");
+  await pick(true);
+  await page.locator(".overview-grid").waitFor();
+  assert.equal(await page.innerText("h1"),"saebom-library");
+  await page.click('nav a[href="#ai"]');
+  assert.equal(await page.inputValue("#ai-provider"),"ollama");
+  assert.equal(await page.inputValue("#ai-key"),"");
+  assert.equal(await page.innerText("#ai-result"),"");
+  await page.click('nav a[href="#docs"]');
+  await page.locator('#doc-body h2').waitFor();
+  assert.doesNotMatch(await page.innerText("#doc-body"),/First project/);
+  await page.click('[data-action="quit"]');
+  await page.click('.quit-actions [data-action="dismiss"]');
+  await page.click('[data-action="quit"]');
+  await page.click('[data-action="shutdown"]');
+  await page.getByText("대시보드를 종료했습니다").waitFor();
+  assert.equal(await page.locator('nav a,[data-action="choose"],[data-action="quit"]').count(),0);
+  console.log("Launcher, cancellation, project-specific AI, folder switch, shutdown and 22 layouts passed");
+}
 
 async function exerciseAI(page) {
   async function connect() {
@@ -34,7 +112,7 @@ async function exerciseAI(page) {
     const download = await ready;
     const json = require("node:fs").readFileSync(await download.path(),"utf8");
     const report = JSON.parse(json);
-    assert.ok(!("ai" in report) && !("edit_key" in report));
+    assert.ok(!("ai" in report) && !("edit_key" in report) && !("workspace" in report));
     for (const value of ["검증용 피드백","fixture-only-access","fixture-service","500권",modelURL]) {
       assert(!json.includes(value));
     }
@@ -123,13 +201,14 @@ async function run() {
   page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text().slice(0,150)); });
   page.on("request", req => {
     const url = req.url();
-    if (![live, editable, saved, graded, "data:", "blob:"].some(allowed => url.startsWith(allowed))) outside.push(url);
+    if (![live, editable, saved, graded, launcher, "data:", "blob:"].some(allowed => url.startsWith(allowed))) outside.push(url);
   });
   try {
     await page.goto(saved);
     await page.locator(".overview-grid").waitFor();
     assert.equal(await page.locator(".check-toggle").count(), 0, "report must be read-only");
     assert.equal(await page.locator('nav a[href="#ai"]').count(),0);
+    assert.equal(await page.locator('[data-action="choose"],[data-action="quit"]').count(),0);
     if (process.env.DASHBOARD_CAPTURE) {
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({path:process.env.DASHBOARD_CAPTURE,fullPage:true});
@@ -217,6 +296,7 @@ async function run() {
       assert.ok(fits,"AI scores overflow at "+width);
     }
     console.log("AI review, escaped model output, score gates and 6 responsive score layouts passed");
+    await exerciseLauncher(page);
     assert.deepEqual(errors, []);
     assert.deepEqual(outside, []);
     console.log("All 66 main layouts passed without page errors or external requests");

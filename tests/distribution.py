@@ -13,10 +13,84 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import venv
 from pathlib import Path
 
 from tests.fixture_api import TOKEN, examples, model
+
+
+def desktop(command, workspace, env):
+    """Run a real no-argument executable. Capture the browser hand-off without a GUI."""
+    launch = workspace / "다운로드"
+    launch.mkdir()
+    # Reading this file as project settings would make startup fail.
+    (launch / ".llm-dev.json").write_bytes(b"invalid launcher directory")
+    (launch / "capture.py").write_text(
+        "import pathlib, sys\n"
+        "pathlib.Path('url.tmp').write_text(sys.argv[1], encoding='ascii')\n"
+        "pathlib.Path('url.tmp').rename('url.txt')\n",
+        encoding="utf-8",
+    )
+    browser = f'"{Path(sys.executable).as_posix()}" -I -S capture.py %s'
+    process = subprocess.Popen(
+        command,
+        cwd=launch,
+        env={**env, "BROWSER": browser},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+    )
+    try:
+        link = launch / "url.txt"
+        deadline = time.monotonic() + 30
+        while not link.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert link.exists(), "the native launcher did not open a browser"
+        url = link.read_text(encoding="ascii")
+        match = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/", url)
+        assert match, "expected a numeric loopback address"
+        port = int(match[1])
+
+        def fetch(path, session=None):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                if session is None:
+                    conn.request("GET", path)
+                else:
+                    conn.request(
+                        "POST",
+                        path,
+                        b"{}",
+                        {
+                            "Origin": url.rstrip("/"),
+                            "Content-Type": "application/json",
+                            "X-LLM-Dev": session,
+                        },
+                    )
+                response = conn.getresponse()
+                assert response.status == 200, (path, response.status)
+                return response.read()
+            finally:
+                conn.close()
+
+        state = json.loads(fetch("/api/snapshot"))
+        session = state["workspace"]["session"]
+        try:
+            assert state["project"] is None and state["workspace"]["launcher"]
+            assert "diagnostics" not in state and "ai" not in state and not state["edit_key"]
+            assert b"launch-title" in fetch("/assets/app.js")
+            assert json.loads(fetch("/api/project/ping", session))["ok"]
+        finally:
+            assert json.loads(fetch("/api/project/quit", session))["closed"]
+        assert process.wait(timeout=15) == 0
+        print("  no-argument browser launch / empty workspace / clean shutdown passed", flush=True)
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+        process.stdout.close()
 
 
 def dashboard(command, workspace, target, env):
@@ -156,6 +230,8 @@ def smoke(artifact: Path):
             return result.stdout
 
         print(artifact.name, invoke("--version").strip(), flush=True)
+        if artifact.suffix not in (".whl", ".pyz"):
+            desktop(command, workspace, env)
         target = "테스트 sample"
         init = json.loads(invoke("init", target, "--json"))
         assert init["counts"]["create"] >= 25

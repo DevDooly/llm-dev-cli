@@ -27,7 +27,18 @@ class CliTests(ProjectTest):
             self.assertIn(__version__ if argv else "llm-dev init", result.stdout.decode("utf-8"))
 
     def test_help_for_all_commands(self):
-        for name in ("init", "doctor", "status", "task", "eval", "ai", "view", "demo", "report"):
+        for name in (
+            "init",
+            "doctor",
+            "status",
+            "task",
+            "eval",
+            "ai",
+            "view",
+            "demo",
+            "report",
+            "menu",
+        ):
             with (
                 self.subTest(name=name),
                 redirect_stdout(io.StringIO()) as out,
@@ -76,6 +87,7 @@ class CliTests(ProjectTest):
             ["doctor", "--strict", "--fail-on", "error"],
             ["doctor", "--format", "sarif", "--json"],
             ["eval", "--sample", "--predictions", "file.jsonl"],
+            ["view", "--choose", "--dir", "."],
             ["task", "name", "--open", "--done"],
         ]
         for argv in pairs:

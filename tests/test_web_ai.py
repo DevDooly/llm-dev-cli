@@ -366,6 +366,23 @@ class DashboardAITests(ProjectTest):
             try:
                 self.assertTrue(started.wait(2))
                 self.assertEqual(request(server)[0], 200)
+                with patch("llm_dev.server.choose_folder") as picker:
+                    state = request(server)[1]
+                    self.assertEqual(
+                        request(
+                            server,
+                            "/api/project/select",
+                            verb="POST",
+                            body="{}",
+                            headers={
+                                "Origin": f"http://127.0.0.1:{server.server_port}",
+                                "Content-Type": "application/json",
+                                "X-LLM-Dev": state["workspace"]["session"],
+                            },
+                        )[0],
+                        409,
+                    )
+                    picker.assert_not_called()
                 self.assertEqual(send("check", job=OTHER)[0], 409)
                 self.assertEqual(send("cancel", job=OTHER)[1], {"stage": "idle"})
                 progress = send("status")[1]

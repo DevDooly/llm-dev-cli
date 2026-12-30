@@ -8,14 +8,16 @@ import secrets
 import sys
 import threading
 import time
-import webbrowser
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
+from . import __version__
 from .dashboard import snapshot
-from .files import Conflict, ProjectError, as_json, decode, parse_object, resource
+from .desktop import choose_folder, open_dashboard
+from .files import Conflict, ProjectError, as_json, decode, parse_object, project_root, resource
 from .inspection import redact
 from .tasks import collect, public_path, set_task
 from .web_ai import MAX_BODY, WebAI, capabilities
@@ -27,12 +29,16 @@ ASSETS = {
     "/assets/ai.js": ("ai.js", "text/javascript"),
 }
 AI_PATHS = ("/api/ai", "/api/ai/status", "/api/ai/cancel")
+SELECT = "/api/project/select"
+PING = "/api/project/ping"
+QUIT = "/api/project/quit"
+IDLE_SECONDS = 180
 
 
 class Dashboard(ThreadingHTTPServer):
     def __init__(
         self,
-        root: Path,
+        root: Path | None,
         host: str,
         port: int,
         edit: bool,
@@ -47,6 +53,8 @@ class Dashboard(ThreadingHTTPServer):
             raise ProjectError("--host에는 localhost 또는 IPv4 주소를 지정하세요.") from None
         if not 0 <= port <= 65535:
             raise ProjectError("--port는 0~65535 범위에서 선택하세요.")
+        if root is None and (not address.is_loopback or demo):
+            raise ProjectError("폴더 선택으로 시작하려면 로컬 대시보드를 사용하세요.")
         self.token = ""
         if not address.is_loopback:
             if ca_file:
@@ -63,11 +71,17 @@ class Dashboard(ThreadingHTTPServer):
                 raise ProjectError(
                     "외부 읽기 전용 접속에는 LLM_DEV_VIEW_TOKEN 환경변수(공백 없는 영문, 숫자, 기호 16자 이상)가 필요합니다."
                 )
-        self.edit_key = secrets.token_urlsafe(32) if edit else None
+        self.launcher = root is None
+        self.workspace_key = secrets.token_urlsafe(32) if address.is_loopback and not demo else None
+        self.edit = edit
+        self.edit_key = secrets.token_urlsafe(32) if edit and root is not None else None
         self.ai = WebAI(ca_file) if address.is_loopback else None
         self.root = root
         self.demo = demo
         self.lock = threading.Lock()
+        self.operation = threading.Lock()
+        self.stopping = False
+        self.idle_until: float | None = None
         self.cached: dict | None = None
         self.expires = 0.0
         self.assets = {
@@ -87,18 +101,100 @@ class Dashboard(ThreadingHTTPServer):
         assert isinstance(host, str)
         self.server_name, self.server_port = host, port
 
-    def report(self):
+    def touch(self):
+        if self.idle_until is not None:
+            self.idle_until = time.monotonic() + IDLE_SECONDS
+
+    def service_actions(self):
+        # A double-click may leave no visible console. Stop after all tabs leave.
+        if self.idle_until is None or time.monotonic() < self.idle_until:
+            return
+        if self.operation.acquire(blocking=False):
+            try:
+                if not self.stopping and time.monotonic() >= self.idle_until:
+                    self.stopping = True
+                    threading.Thread(target=self.shutdown, daemon=True).start()
+            finally:
+                self.operation.release()
+
+    def post_key(self, path: str) -> str | None:
+        if self.token or self.stopping:
+            return None
+        if path == SELECT or (self.launcher and path in (PING, QUIT)):
+            return self.workspace_key
+        if self.root is not None:
+            if path in AI_PATHS and self.ai:
+                return self.ai.session
+            if path == "/api/task":
+                return self.edit_key
+        return None
+
+    @contextmanager
+    def reserve(self, path: str):
+        # Status and cancellation must stay responsive during inference. Serialize
+        # changes across tabs, but never hold the snapshot lock over a native dialog.
+        if path in ("/api/ai/status", "/api/ai/cancel", PING):
+            yield
+            return
+        if not self.operation.acquire(blocking=False):
+            raise Conflict("다른 작업을 진행 중입니다. 작업을 마친 뒤 다시 시도하세요.")
+        try:
+            yield
+        finally:
+            self.touch()
+            self.operation.release()
+
+    def _snapshot(self, root: Path, session: str | None) -> dict:
+        data = snapshot(root, demo=self.demo)
+        if session and not self.token:
+            data["ai"] = capabilities(root, session, data["evaluation"])
+        return data
+
+    def select_project(self) -> bool:
+        folder = choose_folder()
+        if folder is None:
+            return False
+        assert self.ai is not None
+        session = secrets.token_urlsafe(32)
+        try:
+            root = project_root(folder)
+            if root == root.parent:
+                raise ProjectError("A volume is not a project")
+            candidate = self._snapshot(root, session)
+        except (ProjectError, OSError, ValueError, RuntimeError):
+            raise ProjectError(
+                "선택한 폴더를 진단할 수 없습니다. 드라이브나 링크가 아닌 프로젝트 폴더를 "
+                "선택하고 읽기 권한과 .llm-dev.json 설정을 확인하세요."
+            ) from None
+        # Publish only a complete report. A cancelled or invalid selection leaves
+        # the previous project, its credentials and edit revisions untouched.
         with self.lock:
-            if self.cached is None or time.monotonic() >= self.expires:
-                self.cached = snapshot(self.root, demo=self.demo)
-                if self.ai and not self.token:
-                    self.cached["ai"] = capabilities(
-                        self.root, self.ai.session, self.cached["evaluation"]
-                    )
-                self.expires = time.monotonic() + 0.75
-            report = {**self.cached, "edit_key": self.edit_key}
+            self.root = root
+            self.ai.session = session
+            self.edit_key = secrets.token_urlsafe(32) if self.edit else None
+            self.workspace_key = secrets.token_urlsafe(32)
+            self.cached = candidate
+            self.expires = time.monotonic() + 0.75
+        return True
+
+    def report(self) -> dict:
+        with self.lock:
+            if self.root is None:
+                report: dict = {"version": __version__, "project": None, "edit_key": None}
+            else:
+                if self.cached is None or time.monotonic() >= self.expires:
+                    self.cached = self._snapshot(self.root, self.ai.session if self.ai else None)
+                    self.expires = time.monotonic() + 0.75
+                report = {**self.cached, "edit_key": self.edit_key}
             if self.token:
                 report.pop("ai", None)
+            elif self.workspace_key:
+                report["workspace"] = {
+                    "session": self.workspace_key,
+                    "launcher": self.launcher,
+                    "editable": self.edit,
+                    "folder": redact(self.root.name) if self.root else None,
+                }
             return report
 
 
@@ -164,11 +260,15 @@ class Handler(BaseHTTPRequestHandler):
             if url.path in ("/api/snapshot", "/api/diagnostics", "/api/tasks"):
                 data = self.server.report()
                 key = {"/api/diagnostics": "diagnostics", "/api/tasks": "checklist"}.get(url.path)
+                if key and data["project"] is None:
+                    return self._error(409, "먼저 프로젝트 폴더를 선택하세요.")
                 return self._json(200, data[key] if key else data)
             if url.path == "/api/doc":
                 query = parse_qs(url.query, max_num_fields=2)
                 requested = (query.get("path") or query.get("name") or [""])[0]
                 with self.server.lock:
+                    if self.server.root is None:
+                        return self._error(409, "먼저 프로젝트 폴더를 선택하세요.")
                     docs = collect(self.server.root)
                     exact = [d for d in docs.documents if public_path(d.path) == requested]
                     if "path" not in query and not exact:
@@ -195,9 +295,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._allowed(self.path):
             return
-        ai = self.server.ai if self.path in AI_PATHS else None
-        expected = ai.session if ai else self.server.edit_key if self.path == "/api/task" else None
-        if not expected or self.server.token:
+        expected = self.server.post_key(self.path)
+        if not expected:
             return self._error(403, "로컬 대시보드에서만 허용되는 작업입니다.")
         origin = self.headers.get("Origin")
         provided = self.headers.get("X-LLM-Dev", "").encode()
@@ -222,39 +321,64 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != length:
                 return self._error(400, "요청 본문이 잘렸습니다.")
             data = parse_object(decode(body, "request"), "request")
-            if ai:
-                result = ai.handle(
-                    self.server.root, self.path, data, editable=bool(self.server.edit_key)
-                )
-                if result.get("saved"):
-                    with self.server.lock:
-                        self.server.cached = None
-                return self._json(200, result)
-            if (
-                set(data) != {"id", "done", "revision"}
-                or type(data["done"]) is not bool
-                or not isinstance(data["revision"], str)
-                or not isinstance(data["id"], str)
-            ):
-                return self._error(400, "작업 ID, 상태와 문서 버전을 확인하세요.")
-            with self.server.lock:
-                self.server.cached = None
-                set_task(self.server.root, data["id"], data["done"], data["revision"])
-            return self._json(200, self.server.report())
+            with self.server.reserve(self.path):
+                # A different tab may have switched roots while this body arrived.
+                if expected != self.server.post_key(self.path):
+                    return self._error(403, "프로젝트가 변경됐습니다. 새로고침하세요.")
+                return self._post(data)
         except Conflict as exc:
-            if ai:
+            if self.path != "/api/task":
                 return self._error(409, str(exc))
             return self._error(409, "다른 곳에서 문서가 변경됐습니다. 새로고침 후 다시 선택하세요.")
         except (ConnectionError, TimeoutError):
             return
         except ProjectError as exc:
-            return self._error(400, str(exc) if ai else "요청 또는 문서를 확인하세요.")
+            detail = self.path in AI_PATHS or self.path == SELECT
+            return self._error(400, str(exc) if detail else "요청 또는 문서를 확인하세요.")
         except (ValueError, OSError):
             return self._error(400, "요청 또는 문서를 확인하세요.")
 
+    def _post(self, data: dict):
+        if self.path in (SELECT, PING, QUIT):
+            if data:
+                return self._error(400, "경로 등 추가 정보를 보낼 수 없습니다.")
+            if self.path == SELECT:
+                return self._json(200, {"changed": self.server.select_project()})
+            self.server.touch()
+            if self.path == QUIT:
+                self.server.stopping = True
+                try:
+                    self._json(200, {"closed": True})
+                finally:
+                    self.server.shutdown()
+                return
+            return self._json(200, {"ok": True})
+
+        root = self.server.root
+        assert root is not None
+        if self.path in AI_PATHS and self.server.ai:
+            result = self.server.ai.handle(
+                root, self.path, data, editable=bool(self.server.edit_key)
+            )
+            if result.get("saved"):
+                with self.server.lock:
+                    self.server.cached = None
+            return self._json(200, result)
+        if (
+            set(data) != {"id", "done", "revision"}
+            or type(data["done"]) is not bool
+            or not isinstance(data["revision"], str)
+            or not isinstance(data["id"], str)
+        ):
+            return self._error(400, "작업 ID, 상태와 문서 버전을 확인하세요.")
+        with self.server.lock:
+            self.server.cached = None
+            set_task(root, data["id"], data["done"], data["revision"])
+        return self._json(200, self.server.report())
+
 
 def serve(
-    root: Path,
+    root: Path | None,
     *,
     host: str = "127.0.0.1",
     port: int = 8899,
@@ -275,7 +399,9 @@ def serve(
         if server.token:
             print(f"외부 바인딩 {host}  ·  HTTP 연결입니다. 신뢰할 수 있는 경로에서만 열어 주세요.")
         if auto_open:
-            webbrowser.open(url)
+            if server.launcher and not stop_on_eof:
+                server.idle_until = time.monotonic() + IDLE_SECONDS
+            threading.Thread(target=open_dashboard, args=(url,), daemon=True).start()
         if stop_on_eof:
 
             def watch_input():

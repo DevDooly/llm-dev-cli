@@ -34,9 +34,18 @@ def main():
             assert hits == ["internal"] * 3
         export_report(graded_root, str(graded), "html", demo=True)
         previous = collect(root).summary()
+        selected = Path(temp) / "첫 프로젝트"
+        selected.mkdir()
+        (selected / "README.md").write_text("# First project\n- [ ] first task\n", encoding="utf-8")
+        (selected / "issue.py").write_bytes(b"eval(data)\n")
+        examples(selected)
         with (
             running(root, True) as server,
             running(graded_root, True) as editable,
+            running(None) as launcher,
+            patch(
+                "llm_dev.server.choose_folder", side_effect=[None, selected, None, root]
+            ) as choose,
             model() as (options, hits),
         ):
             subprocess.run(
@@ -48,10 +57,13 @@ def main():
                     graded.as_uri(),
                     f"http://127.0.0.1:{editable.server_port}/",
                     options[-1],
+                    f"http://127.0.0.1:{launcher.server_port}/",
                 ],
                 check=True,
                 timeout=120,
             )
+            assert choose.call_count == 4
+            assert not (selected / ".llm-dev").exists()
             assert hits == [
                 "models",
                 "alt",
@@ -63,6 +75,9 @@ def main():
                 "service",
                 "internal",
                 "service",
+                "internal",
+                "internal",
+                "internal",
                 "internal",
             ]
         final = collect(root).summary()

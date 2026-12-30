@@ -48,12 +48,14 @@ def build_parser() -> argparse.ArgumentParser:
         description="LLM 프로젝트의 시작부터 답변 검증까지, 로컬에서 관리하세요.",
         epilog="빠른 시작  llm-dev init my-service --preset minimal\n"
         "체험하기   llm-dev demo --open\n"
-        "터미널에서 인자 없이 실행하면 대화형 메뉴를 엽니다.",
+        "폴더 선택  llm-dev view --choose --open\n"
+        "대화형 메뉴  llm-dev menu",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         allow_abbrev=False,
     )
     parser.add_argument("-v", "--version", action="version", version=f"llm-dev {__version__}")
     commands = parser.add_subparsers(dest="command", title="명령", metavar="COMMAND")
+    commands.add_parser("menu", help="터미널에서 대화형 메뉴 열기")
     init = commands.add_parser("init", help="가이드, API, 평가 사례와 인프라 생성")
     init.add_argument("target", nargs="?", help="새 프로젝트 디렉터리")
     _directory(init)
@@ -144,7 +146,11 @@ def build_parser() -> argparse.ArgumentParser:
     _output(ai)
 
     view = commands.add_parser("view", help="프로젝트 대시보드 열기")
-    _directory(view)
+    source = view.add_mutually_exclusive_group()
+    _directory(source)
+    source.add_argument(
+        "--choose", action="store_true", help="시작 폴더를 읽지 않고 대시보드에서 프로젝트 선택"
+    )
     _view_options(view)
     view.add_argument(
         "--host",
@@ -186,6 +192,19 @@ def build_parser() -> argparse.ArgumentParser:
 
 def execute(args: argparse.Namespace) -> int:
     command = args.command
+    if command == "view":
+        from .server import serve
+
+        serve(
+            None if args.choose else project_root(args.dir or "."),
+            host=args.host,
+            port=args.port,
+            edit=args.edit,
+            auto_open=args.open,
+            ca_file=args.ca_file,
+            stop_on_eof=args.stop_on_eof,
+        )
+        return 0
     if command == "demo":
         from .dashboard import demo
 
@@ -268,19 +287,6 @@ def execute(args: argparse.Namespace) -> int:
 
         export_report(root, args.output, output, args.include_docs, args.force)
         return 0
-    elif command == "view":
-        from .server import serve
-
-        serve(
-            root,
-            host=args.host,
-            port=args.port,
-            edit=args.edit,
-            auto_open=args.open,
-            ca_file=args.ca_file,
-            stop_on_eof=args.stop_on_eof,
-        )
-        return 0
     else:
         raise ProjectError("지원하지 않는 명령입니다.")
     if output == "json":
@@ -295,7 +301,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        if not args.command:
+        if not args.command or args.command == "menu":
             if sys.stdin.isatty() and sys.stdout.isatty():
                 from .interactive import menu
 

@@ -8,9 +8,20 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ## 설치 없이 시작하기
 
-[Windows x64 실행 파일](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.1.0/llm-dev.exe) · [macOS Apple Silicon 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.1.0/llm-dev-macos-arm64.tar.gz) · [체크섬과 릴리스 안내](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.1.0)
+| 환경 | v1.2.0 다운로드 | 실행 방법 |
+| --- | --- | --- |
+| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.2.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
+| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.2.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
+| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.2.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
 
-Windows에서는 다운로드한 폴더의 PowerShell에서 `.\llm-dev.exe demo --open`을 실행하세요. macOS에서는 `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 다음 `./llm-dev demo --open`으로 시작합니다. Windows 파일은 코드 서명이 없고 macOS 파일은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다.
+1. 기본 브라우저가 열리면 **프로젝트 폴더 선택**을 누릅니다. 실행 파일을 프로젝트 안으로 옮길 필요가 없습니다.
+2. 운영체제의 폴더 선택 창에서 프로젝트 최상위 폴더를 엽니다. **개요**에 코드 진단과 체크리스트가 표시됩니다. 정적 진단은 초기화나 API 키 없이 실행됩니다.
+3. **진단**에서 문제 위치를 확인하거나 **AI 실행**에서 모델을 연결해 개선 제안과 답변 품질 점수를 확인하세요.
+4. 다른 프로젝트를 열려면 이름 옆의 **폴더 변경**을 누릅니다. 종료하려면 오른쪽 위 전원 버튼을 누릅니다.
+
+![대시보드의 프로젝트 폴더 선택 화면](docs/images/project-picker.png)
+
+더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 선택을 취소하면 기존 화면을 유지합니다. 다른 폴더를 열면 입력한 키와 저장하지 않은 결과가 초기화됩니다. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.2.0)를 확인하세요.
 
 ## 먼저 체험하기
 
@@ -35,7 +46,7 @@ llm-dev eval --sample
 llm-dev view --edit --open
 ```
 
-터미널에서 `llm-dev`만 실행하면 방향키로 작업을 고를 수 있습니다. 설치 없이 저장소에서 실행할 때는 `llm-dev` 대신 `python -m llm_dev`를 사용합니다.
+`llm-dev menu`를 실행하면 방향키로 작업을 고를 수 있습니다. 설치 없이 저장소에서 실행할 때는 `llm-dev` 대신 `python -m llm_dev`를 사용합니다. Python이나 zipapp에서 폴더 선택 화면을 바로 열려면 `llm-dev view --choose --open --port 0`을 사용하세요.
 
 기존 서비스에는 먼저 `llm-dev doctor -d ./my-service`와 `llm-dev status -d ./my-service`를 실행해 보세요. 두 명령은 초기화 없이 동작합니다.
 
@@ -47,7 +58,8 @@ llm-dev view --edit --open
 | `status` | Markdown에서 Day 0~5의 완료율과 다음 작업 집계 |
 | `task` | 작업 ID로 체크박스 하나를 완료하거나 다시 열기 |
 | `eval` | 고정된 질문에 대해 로컬 API 또는 저장한 응답 검증. 이전 결과와 비교 |
-| `view` | 대시보드에서 AI 진단과 품질 평가 실행, 작업과 문서 검색 |
+| `view` | 대시보드에서 프로젝트 선택, 진단과 답변 품질 평가 실행, 작업과 문서 검색 |
+| `menu` | 터미널에서 대화형 메뉴 열기 |
 | `report` | 공유할 HTML, Markdown, JSON 보고서 생성 |
 | `demo` | 임시 데이터로 체험하거나 오프라인 예제 파일 생성 |
 
@@ -55,7 +67,7 @@ llm-dev view --edit --open
 
 ### 웹 대시보드
 
-프로젝트 폴더에서 `llm-dev view --open`을 실행하고 **AI 실행**을 엽니다. 실행 파일과 프로젝트가 다른 폴더에 있다면 `-d "프로젝트 경로"`를 추가하세요.
+대시보드에서 프로젝트 폴더를 선택하고 **AI 실행**을 엽니다. 터미널에서는 `llm-dev view -d "프로젝트 경로" --open`으로 바로 열 수 있습니다.
 
 1. 제공자를 고르고 필요한 경우 API 키를 입력합니다. **목록 불러오기**로 모델을 선택하거나 모델 ID를 직접 입력합니다.
 2. **연결 확인**으로 짧은 응답 생성을 시험할 수 있습니다. 유료 모델은 비용이 발생할 수 있습니다.

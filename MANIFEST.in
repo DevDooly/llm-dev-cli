@@ -2,6 +2,6 @@ include README.md
 recursive-include llm_dev/assets *.css *.html *.js
 recursive-include llm_dev/templates *.md *.txt *.yml *.conf *.tpl *.jsonl
 recursive-include docs *.md *.png
-recursive-include tools *.py
+recursive-include tools *.py *.ico *.icns *.cjs
 recursive-include tests *.py *.cjs
 global-exclude *.py[cod]

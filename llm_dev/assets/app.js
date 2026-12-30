@@ -39,6 +39,7 @@ const paths = {
   pen: "m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4",
   flask: "M9 3h6M10 3v6L3.5 19A1.4 1.4 0 0 0 5 21h14a1.4 1.4 0 0 0 1.5-2L14 9V3M7 14h10",
   folder: "M3 5h7l2 3h9v12H3z",
+  power: "M12 2v9M5.2 5.8a9 9 0 1 0 13.6 0",
 };
 function icon(name, size = 18) {
   return `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name] || ""}"/></svg>`;
@@ -68,6 +69,7 @@ function current() {
 
 let data = null, token = "", loading = false, saving = false, toastTimer, docSequence = 0;
 let lastUpdate = 0, failures = 0;
+let switching = false, closed = false;
 let dark = false;
 try { dark = localStorage.getItem("llm-dev-theme") === "dark"; } catch {}
 let ruleFilter = "all", taskFilter = "all", phaseFilter = "all", taskKeyword = "", docKeyword = "";
@@ -85,6 +87,14 @@ function notify(text) {
 }
 function navigation() {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const theme = action("theme", dark ? "라이트 모드" : "다크 모드", dark ? "sun" : "moon");
+  const quit = data?.workspace?.launcher ? action("quit", "대시보드 종료", "power") : "";
+  if (!data?.project) {
+    $("tabs").innerHTML = "";
+    $("top-actions").innerHTML = theme + (quit ?
+      `<button class="secondary leave" data-action="quit">${icon("power",16)}종료</button>` : "");
+    return;
+  }
   if (!offline && data?.ai) routes.ai = ["AI 실행", "spark"];
   else delete routes.ai;
   const {page} = current();
@@ -94,7 +104,138 @@ function navigation() {
   $("top-actions").innerHTML = `
     <button class="search-key" data-action="search" aria-label="프로젝트 검색">${icon("search",16)}<span>검색</span><kbd>Ctrl K</kbd></button>
     ${action("commands", "CLI 명령어", "terminal")}
-    ${action("theme", dark ? "라이트 모드" : "다크 모드", dark ? "sun" : "moon")}`;
+    ${theme}${quit}`;
+}
+
+function folderArt() {
+  return `<svg class="folder-art" viewBox="0 0 336 256" fill="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="back" x2="0.8" y2="1"><stop stop-color="#7d8bff"/><stop offset="1" stop-color="#4153d9"/></linearGradient>
+      <linearGradient id="front" x1="0.1" x2="0.7" y2="1"><stop stop-color="#93a3ff"/><stop offset=".5" stop-color="#6374fc"/><stop offset="1" stop-color="#3f4bdd"/></linearGradient>
+      <linearGradient id="seal" x1="0" x2="1" y2="1"><stop stop-color="#50e2d1"/><stop offset="1" stop-color="#08ac98"/></linearGradient>
+      <pattern id="dots" width="16" height="16" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#8c9af7" opacity=".5"/></pattern>
+    </defs>
+    <rect x="8" y="12" width="320" height="232" rx="95" fill="url(#dots)"/>
+    <g transform="rotate(-6 169 140)">
+      <path d="M63 82q0-14 14-14h47q8 0 14 7l13 15h100q14 0 14 14v95q0 13-14 13H77q-14 0-14-13Z" fill="url(#back)" stroke="#6778f7" stroke-width="2"/>
+      <rect x="112" y="56" width="129" height="119" rx="11" fill="#d9e1ff" transform="rotate(11 180 118)" stroke="#a0abfd" stroke-width="1.6"/>
+      <rect x="96" y="42" width="133" height="140" rx="12" fill="#fff" stroke="#bfcaff" stroke-width="2"/>
+      <g stroke-linecap="round" stroke-width="5">
+        <path d="M115 63h28m-28 17h13m12 0h41" stroke="#8796ff"/>
+        <path d="M154 63h52m-91 33h28m13 0h35" stroke="#d5dcf9"/>
+        <path d="M192 80h15" stroke="#4bceb8"/>
+      </g>
+      <path d="M62 123q-2-12 12-12h180q13 0 13 13l-3 74q0 15-15 15H88q-15 0-17-14Z" fill="url(#front)" stroke="#95a4ff" stroke-width="2"/>
+      <path d="m140 149 13 13-13 13m21 0h19" stroke="white" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <circle cx="252" cy="188" r="31" fill="url(#seal)" stroke="#f4ffff" stroke-width="4"/>
+    <path d="m239 188 9 9 17-19" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="m61 34 3.8 12.2L77 50l-12.2 3.8L61 66l-3.8-12.2L45 50l12.2-3.8Z" fill="#52cfca"/>
+    <path d="M281 37v19m-9-9.5h18M44 165v14m-7-7h14" stroke="#98a2fc" stroke-width="3.8" stroke-linecap="round"/>
+  </svg>`;
+}
+
+function welcome() {
+  document.title = "프로젝트 선택 · llm-dev";
+  main.innerHTML = `<div class="launch-wrap">
+    <section class="launch" aria-labelledby="launch-title">
+      <div class="launch-main">
+        <div class="launch-copy">
+          <span class="local-status"><i class="live-dot"></i>로컬 대시보드</span>
+          <h1 id="launch-title">프로젝트 진단 시작</h1>
+          <p>진단할 프로젝트의 최상위 폴더를 선택하세요.<br>코드와 설정을 확인하고 결과를 바로 보여 드립니다.</p>
+          <button class="primary choose" data-action="choose">${icon("folder",20)}프로젝트 폴더 선택${icon("arrow",18)}</button>
+          <div id="choice-status" role="status" aria-live="polite"></div>
+        </div>
+        ${folderArt()}
+      </div>
+      <div class="launch-note">${icon("lock",17)}
+        <p>${data.workspace.editable ? "체크리스트 수정과 AI 결과 저장을 허용한 상태입니다." : "파일은 이 컴퓨터에서 읽기 전용으로 확인합니다."}
+        AI 요청은 ‘AI 실행’에서 버튼을 누를 때만 보냅니다.</p>
+      </div>
+    </section>
+    <div class="launch-version">llm-dev <code>v${esc(data.version)}</code></div>
+  </div>`;
+}
+
+function projectAction(name) {
+  return request("/api/project/" + name, {
+    method:"POST", headers:{"Content-Type":"application/json","X-LLM-Dev":data.workspace.session},
+    body:"{}"
+  });
+}
+
+function reopenProject() {
+  // Recreate the document so keys, filters, document previews and unsaved AI
+  // responses from another project can never become part of the new workspace.
+  history.replaceState(null, "", location.pathname + "#overview");
+  clearProject();
+  location.reload();
+}
+
+function clearProject() {
+  ++docSequence;
+  data = null;
+  visibleDoc = null;
+  cachedDocs.clear();
+  webAI.reset();
+  modal.close();
+  modal.replaceChildren();
+  main.replaceChildren();
+  $("footer").replaceChildren();
+}
+
+async function chooseProject(button) {
+  if (!data?.workspace || switching || saving) return;
+  if (webAI.busy()) return notify("AI 실행을 마치거나 중단한 뒤 폴더를 변경하세요.");
+  switching = true;
+  button.disabled = true;
+  button.setAttribute("aria-busy","true");
+  const label = button.innerHTML;
+  button.innerHTML = icon("reload",17) + "폴더 여는 중";
+  const status = $("choice-status");
+  const message = "폴더 선택 창에서 폴더를 고르면 진단을 시작합니다.";
+  if (status) status.textContent = message;
+  else notify("폴더를 변경하면 입력한 키와 저장하지 않은 AI 결과가 초기화됩니다.");
+  try {
+    const result = await projectAction("select");
+    if (result.changed) return reopenProject();
+    if (status) status.textContent = "";
+    notify("폴더 선택을 취소했습니다.");
+  } catch (error) {
+    const text = error instanceof TypeError ? "대시보드와 연결이 끊겼습니다. 다시 실행해 주세요." : error.message;
+    if (status) status.textContent = text;
+    else showDialog("폴더를 열 수 없습니다", `<p class="explain">${esc(text)}</p>`);
+  } finally {
+    switching = false;
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.innerHTML = label;
+  }
+}
+
+function confirmQuit() {
+  if (webAI.busy() || switching || saving) return notify("진행 중인 작업을 마친 뒤 종료하세요.");
+  showDialog("대시보드를 종료할까요?", `
+    <p class="explain">로컬 서버가 종료되고 이 창에서 입력한 키와 저장하지 않은 결과가 사라집니다.</p>
+    <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
+      <button class="primary" data-action="shutdown">${icon("power",16)}종료하기</button></div>`);
+}
+
+async function shutdown() {
+  try {
+    await projectAction("quit");
+    closed = true;
+    clearProject();
+    history.replaceState(null, "", location.pathname);
+    document.title = "대시보드 종료 · llm-dev";
+    navigation();
+    main.innerHTML = `<section class="initial panel">${icon("pass",30)}<h2>대시보드를 종료했습니다</h2>
+      <p>이 탭을 닫아도 됩니다. 다시 열려면 실행 파일을 더블클릭하세요.</p></section>`;
+  } catch (error) {
+    modal.close();
+    notify(error instanceof TypeError ? "서버 연결을 확인하세요." : error.message);
+  }
 }
 
 function heading() {
@@ -111,7 +252,8 @@ function heading() {
   ] : [[p.name, "folder"], [stack, "stack"]];
   return `<div class="page-head">
     <div class="title-area"><div class="title-line"><h1>${esc(name)}</h1>
-      ${p.demo ? '<span class="demo-label">체험용</span>' : ""}</div>
+      ${p.demo ? '<span class="demo-label">체험용</span>' : ""}
+      ${data.workspace ? `<button class="secondary switch-folder" data-action="choose" title="현재 폴더 · ${esc(data.workspace.folder)}">${icon("folder",15)}폴더 변경</button>` : ""}</div>
       <div class="meta">${meta.filter(([a]) => a).map(([a,b]) => `<span>${icon(b,15)}${esc(a)}</span>`).join("<i></i>")}</div>
     </div>
     <div class="tools">
@@ -481,6 +623,7 @@ async function renderDocument(scrollToTask = false) {
 function render(scroll = false) {
   navigation();
   if (!data) return;
+  if (!data.project) return welcome();
   const {page,params} = current();
   document.title = `${data.project.name} · ${routes[page][0]} · llm-dev`;
   const body = page === "ai" ? webAI.body() :
@@ -521,7 +664,7 @@ function showDialog(title, body, kind = "") {
   if (!modal.open) modal.showModal();
 }
 function commands() {
-  if (!data) return;
+  if (!data?.project) return;
   const options = [
     ["AI 진단과 답변 채점", "llm-dev ai"], ["모델 연결 확인", "llm-dev ai --check"],
     ["상세 진단", "llm-dev doctor --verbose"], ["전체 작업", "llm-dev status --all"],
@@ -558,6 +701,7 @@ function download() {
   const report = {...data};
   delete report.edit_key;
   delete report.ai;
+  delete report.workspace;
   delete report.documents;
   const file = new Blob([JSON.stringify(report,null,2)],{type:"application/json"});
   const a = document.createElement("a");
@@ -568,7 +712,7 @@ function download() {
   modal.close();
 }
 function search() {
-  if (!data) return;
+  if (!data?.project) return;
   showDialog("프로젝트 검색",field("query","작업, 진단, 문서, 평가 검색","") +
     '<div id="results" role="listbox"></div><p class="muted">↑ ↓ 이동　 Enter 열기　 Esc 닫기</p>',"quick");
   searchResults("");
@@ -615,12 +759,14 @@ function fingerprint(report) {
   return JSON.stringify(rest);
 }
 async function refresh(manual = false) {
-  if (loading || offline || saving) return;
+  if (loading || offline || saving || switching || closed) return;
   loading = true;
   main.classList.add("busy");
   try {
     const next = await request("/api/snapshot");
+    if (switching || closed) return;
     const first = !data;
+    if (!first && next.workspace?.session !== data.workspace?.session) return reopenProject();
     const changed = first || fingerprint(data) !== fingerprint(next);
     const keepForm = $("ai-form") && next.ai && next.ai.session === data?.ai?.session;
     data = next;
@@ -658,7 +804,7 @@ async function refresh(manual = false) {
   }
 }
 async function toggle(id) {
-  if (!data.edit_key || saving || loading) return;
+  if (!data.edit_key || saving || loading || switching) return;
   const item = data.checklist.tasks.find(t=>t.id===id);
   if (!item) return;
   const file = data.checklist.files.find(d=> d.path === item.path);
@@ -693,6 +839,9 @@ document.addEventListener("click", event => {
     return;
   }
   switch (button.dataset.action) {
+    case "choose": chooseProject(button); break;
+    case "quit": confirmQuit(); break;
+    case "shutdown": shutdown(); break;
     case "theme":
       dark = !dark;
       try { localStorage.setItem("llm-dev-theme",dark ? "dark" : "light"); } catch {}
@@ -759,6 +908,11 @@ if (offline) {
   route();
 } else {
   refresh();
+  setInterval(() => {
+    if (data?.workspace?.launcher && !closed && !switching) {
+      projectAction("ping").catch(() => refresh());
+    }
+  },30000);
   setInterval(() => {
     if (data && !document.hidden && !modal.open && !document.activeElement.matches("input,select") &&
         Date.now() - lastUpdate > 12000) refresh();
