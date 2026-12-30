@@ -85,6 +85,7 @@ def html_report(data: dict) -> str:
             f'<style nonce="{nonce}">{resource("assets/app.css")}</style>',
         )
         .replace('<script defer src="/assets/ai.js"></script>', "")
+        .replace('<script defer src="/assets/history.js"></script>', "")
         .replace('<script defer src="/assets/app.js"></script>', "")
         .replace(
             "</body>",

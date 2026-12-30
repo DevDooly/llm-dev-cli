@@ -17,8 +17,11 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__, library
 from .dashboard import snapshot
 from .desktop import choose_folder, open_dashboard
+from .evaluation import prepare_evaluation
 from .files import Conflict, ProjectError, as_json, decode, parse_object, project_root, resource
+from .history import Evaluation
 from .inspection import redact
+from .project import load_settings
 from .tasks import collect, public_path, set_task
 from .web_ai import MAX_BODY, WebAI, capabilities
 
@@ -27,6 +30,10 @@ ASSETS = {
     "/assets/app.css": ("app.css", "text/css"),
     "/assets/app.js": ("app.js", "text/javascript"),
     "/assets/ai.js": ("ai.js", "text/javascript"),
+    "/assets/history.js": ("history.js", "text/javascript"),
+}
+HISTORY_PATHS = {
+    "/api/history/" + action for action in ("list", "compare", "delete", "diagnose", "evaluate")
 }
 AI_PATHS = ("/api/ai", "/api/ai/status", "/api/ai/cancel")
 SELECT = "/api/project/select"
@@ -128,6 +135,8 @@ class Dashboard(ThreadingHTTPServer):
         if path in (SELECT, OPEN, FORGET) or (self.launcher and path in (PING, QUIT)):
             return self.workspace_key
         if self.root is not None:
+            if path in HISTORY_PATHS:
+                return self.workspace_key
             if self.ai and (path in AI_PATHS or (path == PROFILE and self.workspace_key)):
                 return self.ai.session
             if path == "/api/task":
@@ -138,7 +147,13 @@ class Dashboard(ThreadingHTTPServer):
     def reserve(self, path: str):
         # Status and cancellation must stay responsive during inference. Serialize
         # changes across tabs, but never hold the snapshot lock over a native dialog.
-        if path in ("/api/ai/status", "/api/ai/cancel", PING):
+        if path in (
+            "/api/ai/status",
+            "/api/ai/cancel",
+            "/api/history/list",
+            "/api/history/compare",
+            PING,
+        ):
             yield
             return
         if not self.operation.acquire(blocking=False):
@@ -155,11 +170,35 @@ class Dashboard(ThreadingHTTPServer):
             data["ai"] = capabilities(root, session, data["evaluation"])
         return data
 
-    def _remember(self, root: Path, report: dict):
+    def _remember(self, root: Path, report: dict, origin: str = "open") -> dict:
         self.recorded = True
-        self.history_error = not library.record(
-            root, report["project"]["name"], report["diagnostics"]
+        result = library.record(
+            root, report["project"]["name"], report["diagnostics"], origin=origin
         )
+        self.history_error = not result
+        return result
+
+    def run_history(self, root: Path, action: str, data: dict) -> dict:
+        if action not in ("diagnose", "evaluate"):
+            return library.runs(root, action, data)
+        if set(data) != {"project"} or library.identity(root) != data["project"]:
+            raise Conflict("프로젝트가 변경됐습니다. 새로고침하세요.")
+        if action == "diagnose":
+            assert self.ai
+            report = self._snapshot(root, self.ai.session)
+            with self.lock:
+                self.cached = report
+                self.expires = time.monotonic() + 0.75
+                keys = self._remember(root, report, "web")
+        else:
+            # Only the project's standard response file. No endpoints or model calls.
+            settings = load_settings(root)
+            plan = prepare_evaluation(root, threshold=settings.min_pass if settings else 100)
+            batch = Evaluation(plan.run(), plan.cases)
+            keys = library.record(root, root.name, None, origin="web", evaluation=batch)
+        if not keys:
+            raise ProjectError(library.UNAVAILABLE)
+        return keys
 
     def select_project(self, uid: str | None = None) -> bool:
         folder = library.lookup(uid) if uid is not None else choose_folder()
@@ -342,7 +381,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if (
-                not 1 <= length <= (MAX_BODY if self.path in ("/api/ai", PROFILE) else 1024)
+                not 1
+                <= length
+                <= (MAX_BODY if self.path in ("/api/ai", PROFILE, "/api/history/delete") else 1024)
                 or len(self.headers.get_all("Content-Length", [])) != 1
                 or self.headers.get_content_type() != "application/json"
                 or "Transfer-Encoding" in self.headers
@@ -365,7 +406,11 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionError, TimeoutError):
             return
         except ProjectError as exc:
-            detail = self.path in AI_PATHS or self.path in (SELECT, OPEN, FORGET, PROFILE)
+            detail = (
+                self.path in AI_PATHS
+                or self.path in HISTORY_PATHS
+                or self.path in (SELECT, OPEN, FORGET, PROFILE)
+            )
             return self._error(400, str(exc) if detail else "요청 또는 문서를 확인하세요.")
         except (ValueError, OSError):
             return self._error(400, "요청 또는 문서를 확인하세요.")
@@ -397,6 +442,8 @@ class Handler(BaseHTTPRequestHandler):
 
         root = self.server.root
         assert root is not None
+        if self.path in HISTORY_PATHS:
+            return self._json(200, self.server.run_history(root, self.path.rsplit("/", 1)[1], data))
         if self.path == PROFILE:
             profile = library.connection(root, data, self.server.report())
             self.server.history_error = False

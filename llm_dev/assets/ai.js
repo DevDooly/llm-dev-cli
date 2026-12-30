@@ -283,10 +283,11 @@ const webAI = (() => {
     set("sent",sent.join(" "));
     $("ai-save-label").hidden = manual || !data.edit_key;
     if ($("ai-save-label").hidden) $("ai-save").checked = false;
-    set("storage", manual ? "직접 입력한 사례와 실행 결과는 프로젝트에 저장하지 않습니다." :
-      !data.edit_key ? "결과는 이 탭에서 확인합니다. 파일로 저장하려면 llm-dev view --edit로 여세요." :
-      $("ai-save").checked ? "이전 결과를 갱신합니다. 질문, 답변과 채점 사유는 제외합니다." :
-      "결과는 이 탭에서만 확인할 수 있습니다.");
+    const historyNote = data.workspace ? "이 컴퓨터의 이력에 " +
+      (mode === "review" ? "진단 결과와 AI 제안을" : mode === "judge" ? "평가 점수를" : "진단 결과, AI 제안과 평가 점수를") +
+      " 남깁니다." : "체험 결과는 종료할 때 사라집니다.";
+    set("storage", historyNote + (grading ? " 질문·답변 원문과 채점 사유는 제외합니다." : "") +
+      ($("ai-save").checked ? " 프로젝트의 이전 결과 파일도 갱신합니다." : ""));
     set("run-label",mode === "both" ? "진단과 평가 실행" : modes[mode] + " 실행");
     $("ai-run").disabled = Boolean(active || writing || (grading && !manual && missing));
   }
@@ -376,7 +377,12 @@ const webAI = (() => {
     target.innerHTML = `<section class="panel ai-output">
       <div class="panel-title"><h2>실행 결과</h2>
         <button type="button" class="secondary" id="ai-discard">${icon("close",15)}화면에서 지우기</button></div>
-      <p>${esc(providers[result.provider])} · <code>${esc(result.model)}</code> · ${saved ? "프로젝트에 저장됨" : "이 탭에서만 표시"}</p>
+      <p>${esc(providers[result.provider])} · <code>${esc(result.model)}</code> · ${saved ? "프로젝트에 저장됨" :
+        result.history && Object.keys(result.history).length ? "이 컴퓨터에 이력 저장됨" : "이 탭에서만 표시"}</p>
+      ${result.history && !Object.keys(result.history).length ? '<p class="problem">이력을 저장하지 못했습니다. 사용자 폴더 권한을 확인하세요.</p>' : ""}
+      ${result.history?.diagnosis || result.history?.evaluation ? `<div class="ai-jumps">
+        ${result.history.diagnosis ? more("history?kind=diagnosis&run="+result.history.diagnosis,"진단 이력 비교") : ""}
+        ${result.history.evaluation ? more("history?kind=evaluation&run="+result.history.evaluation,"평가 이력 비교") : ""}</div>` : ""}
       ${review ? reviewPanel(review, null) : ""}${scores}
       ${saved ? `<div class="ai-jumps">${review ? more("checks","진단에서 보기") : ""}${e ? more("evaluation","평가에서 보기") : ""}</div>` : ""}
     </section>`;
@@ -470,10 +476,10 @@ const webAI = (() => {
         else feedback("connection","pass",`${answer.model} · 연결 및 응답 생성 확인`);
       } else {
         result = answer;
-        if (answer.saved || answer.review) await refresh();
+        if (answer.saved || answer.history) await refresh();
         if (!$("ai-form")) return notify("AI 실행이 끝났습니다. AI 실행 탭에서 결과를 확인하세요.");
         feedback("run",answer.evaluation?.graded === 0 ? "warning":"pass",
-          answer.evaluation?.graded === 0 ? "채점할 응답이 없어 결과를 저장하지 않았습니다." :
+          answer.evaluation?.graded === 0 ? "채점할 응답이 없어 프로젝트의 기준 결과를 갱신하지 않았습니다." :
           answer.saved ? "완료했습니다. 진단 또는 평가 탭에서도 볼 수 있습니다." : "실행을 완료했습니다.");
         output();
         $("ai-result").focus({preventScroll:true});

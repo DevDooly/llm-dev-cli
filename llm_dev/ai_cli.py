@@ -11,6 +11,7 @@ from . import library, terminal
 from .doctor import diagnose
 from .evaluation import CASES, PREDICTIONS, prepare_evaluation
 from .files import ProjectError, as_json, inside, read_bytes
+from .history import Evaluation
 from .insights import REVIEW_FILE, Judge, review, review_input, save_review
 from .project import Settings
 from .providers import PROVIDERS, Client
@@ -152,7 +153,6 @@ def run_review(args: argparse.Namespace, root: Path, settings: Settings | None) 
         gate = args.fail_on or gate
     diag = diagnose(root, fail_on=gate, ignore=settings.ignore if settings else ())
     name = settings.name if settings else root.name
-    library.record(root, name, diag)
     payload = review_input(diag, settings.stack if settings else None, collect(root).summary())
     before = None
     if args.save:
@@ -181,6 +181,12 @@ def run_review(args: argparse.Namespace, root: Path, settings: Settings | None) 
     evaluation = planned.run() if planned else None
     if args.save:
         save_review(root, payload, advice, before)
+    batch = (
+        Evaluation(evaluation, planned.cases, grader.profile())
+        if evaluation and planned and grader
+        else None
+    )
+    library.record(root, name, diag, review=advice, evaluation=batch)
     ok = diag["ok"] and (evaluation is None or evaluation["ok"])
     if args.format == "json":
         data = (

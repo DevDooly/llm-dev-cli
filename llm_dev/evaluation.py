@@ -360,6 +360,16 @@ def _load_saved(raw: bytes | None, cases: dict) -> dict | None:
     return saved
 
 
+def saved_evaluation(root: Path) -> tuple[dict, dict] | None:
+    """Only offer a project baseline that still matches the validated case file."""
+    raw = _read_saved(root)
+    if raw is None:
+        return None
+    cases = load_rows(inside(root, CASES), case=True)
+    saved = _load_saved(raw, cases)
+    return (saved, cases) if saved else None
+
+
 def _input(root: Path, filename: str) -> Path:
     """Accept native CLI paths but keep explicit inputs inside the selected project."""
     try:
@@ -456,6 +466,15 @@ def prepare_evaluation(
     if sample and (save or no_regressions):
         raise ProjectError("예시 응답은 기준 결과로 저장하거나 비교할 수 없습니다.")
     cases = load_rows(_input(root, cases_path), case=True)
+    if judge or endpoint is not None:
+        service_key = judge.service_key if judge else endpoint_key
+        if service_key is None:
+            service_key = os.getenv("APP_API_KEY", "")
+        if any(
+            key and any(key in name for name in cases)
+            for key in (judge.client.secret if judge else "", service_key, endpoint_key)
+        ):
+            raise ProjectError("사례 ID에는 인증 정보를 사용할 수 없습니다.")
     if judge and len(cases) > judge.max_cases:
         raise ProjectError(
             f"채점 한도 {judge.max_cases}건을 초과했습니다. 예상 비용을 확인하고 --max-cases를 지정하세요."

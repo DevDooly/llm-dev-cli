@@ -21,6 +21,7 @@ from .evaluation import (
     summarize,
 )
 from .files import Conflict, ProjectError, as_json, inside, read_bytes
+from .history import Evaluation
 from .insights import REVIEW_FILE, Judge, review, review_input, save_review
 from .project import load_settings
 from .providers import DEFAULTS, Client, validate_key
@@ -141,12 +142,11 @@ class Job:
                 raise ProjectError("AI 실행을 중단했습니다. 결과를 저장하지 않았습니다.")
 
 
-def _manual(data: dict, judge: Judge) -> dict:
+def _manual_case(data: dict) -> dict:
     case = {"id": "manual", "input": data["question"]}
     if data.get("reference", "").strip():
         case["reference"] = data["reference"]
-    row = compare(case, {"answer": data["answer"]}, judge=judge)
-    return summarize([row], source="manual", threshold=100, profile=judge.profile())
+    return case
 
 
 def _execute(root: Path, data: dict, job: Job, ca_file: str | None, history: bool) -> dict:
@@ -197,12 +197,8 @@ def _execute(root: Path, data: dict, job: Job, ca_file: str | None, history: boo
                 judge=judge,
                 timeout=60,
             )
-            if any(
-                key and any(key in name for name in plan.cases)
-                for key in (client.secret, service_key)
-            ):
-                raise ProjectError("사례 ID에는 인증 정보를 사용할 수 없습니다.")
 
+    diagnostics = None
     payload = None
     advice = None
     before = None
@@ -212,8 +208,6 @@ def _execute(root: Path, data: dict, job: Job, ca_file: str | None, history: boo
             fail_on=settings.fail_on if settings else "error",
             ignore=settings.ignore if settings else (),
         )
-        if history:
-            library.record(root, settings.name if settings else root.name, diagnostics)
         payload = review_input(
             diagnostics, settings.stack if settings else None, collect(root).summary()
         )
@@ -225,12 +219,17 @@ def _execute(root: Path, data: dict, job: Job, ca_file: str | None, history: boo
         advice = review(client, payload)
 
     evaluation = None
+    batch = None
     if judge:
         if plan:
+            cases = plan.cases
             evaluation = plan.run(progress=job.grading)
         else:
             job.grading(0, 1)
-            evaluation = _manual(data, judge)
+            cases = {"manual": _manual_case(data)}
+            row = compare(cases["manual"], {"answer": data["answer"]}, judge=judge)
+            evaluation = summarize([row], source="manual", threshold=100, profile=judge.profile())
+        batch = Evaluation(evaluation, cases, judge.profile())
     job.advance("finish")
     # A failed endpoint must not replace a previous successful baseline.
     saved = save and (evaluation is None or evaluation["graded"] > 0)
@@ -239,7 +238,23 @@ def _execute(root: Path, data: dict, job: Job, ca_file: str | None, history: boo
             plan.save_result(evaluation)
         if payload and advice:
             save_review(root, payload, advice, before)
-    return {**client.identity(), "review": advice, "evaluation": evaluation, "saved": saved}
+    keys = None
+    if history:
+        keys = library.record(
+            root,
+            settings.name if settings else root.name,
+            diagnostics,
+            origin="web",
+            review=advice,
+            evaluation=batch,
+        )
+    return {
+        **client.identity(),
+        "review": advice,
+        "evaluation": evaluation,
+        "saved": saved,
+        "history": keys,
+    }
 
 
 class WebAI:

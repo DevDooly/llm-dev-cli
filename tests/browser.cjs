@@ -166,6 +166,111 @@ async function exerciseLauncher(page) {
   console.log("Recent projects, fresh server, saved-key diagnosis, grading, isolation, deletion and 44 extra layouts passed");
 }
 
+async function exerciseHistory(page, service) {
+  const sizes=[320,360,390,535,536,640,680,681,740,800,900,901,960,961,1024,1100,1101,1130,1131,1200,1360,1440];
+  async function layouts() {
+    for (const width of sizes) {
+      await page.setViewportSize({width,height:810});
+      const fits = await page.evaluate(() => document.documentElement.scrollWidth<=innerWidth &&
+        [...document.querySelectorAll(".navrow,.history-bar,.run-detail,.run-list-head,.run-filters,.run-pair,.run-metrics>div,#run-comparison,.run-sidebar")].
+          every(n=>n.scrollWidth<=n.clientWidth+1));
+      assert.ok(fits,"History layout at "+width);
+    }
+  }
+  async function after(action, api="compare") {
+    const complete = page.waitForResponse(r=>r.url().endsWith("/api/history/"+api));
+    await action();
+    const res=await complete;
+    assert.equal(res.status(),200);
+    const result = await res.json();
+    if (api==="compare") await page.locator('#run-result[aria-busy="false"]').waitFor();
+    return result;
+  }
+  const link = "#ai-result a[href^='#history?kind=evaluation']";
+  const pair = await after(()=>page.click(link));
+  assert.equal(pair.current.id, service.history.evaluation);
+  assert.equal(pair.previous.source,"file");
+  assert.equal(pair.current.source,"endpoint");
+  assert.equal(pair.changes.limit,"recovered");
+  assert.equal(await page.locator(".run-grades").count(),2);
+  assert.match(await page.innerText(".run-detail-title"),/회복 1/);
+  assert.match(await page.innerText(".run-metrics"),/\+50%p/);
+  for (const text of ["검증용 피드백","fixture-only-access","fixture-service","500권",modelURL]) {
+    assert(!(await page.innerText("#run-history")).includes(text));
+  }
+  await layouts();
+  await page.click('[data-status="changes"]');
+  assert.equal(await page.locator(".run-detail").count(),2);
+  assert.match(await page.innerText("#run-rows"),/측정 변경/);
+  await page.click('[data-status="flips"]');
+  assert.equal(await page.locator(".run-detail").count(),1);
+  await page.click(".run-detail summary");
+  assert.match(await page.innerText(".run-extra"),/모델 품질 기준 미달/);
+  await page.fill("#run-search","loan");
+  assert.equal(await page.locator(".run-detail").count(),0);
+  await page.fill("#run-search","limit");
+  assert.equal(await page.locator(".run-detail").count(),1);
+  const swap=await after(()=>page.click("#run-swap"));
+  assert.equal(swap.changes.limit,"regressed");
+  assert.match(await page.innerText(".run-detail-title"),/회귀 1/);
+  await after(()=>page.reload());
+  assert.equal(await page.inputValue("#run-base"),pair.current.id);
+  assert.equal(await page.inputValue("#run-target"),pair.previous.id);
+  const baseline=await page.locator('#run-base option[value^="file-"]').getAttribute("value");
+  const reference=await after(()=>page.selectOption("#run-base",baseline));
+  assert.equal(reference.previous.origin,"baseline");
+  assert.match(await page.innerText(".run-note"),/evaluation.json/);
+  assert(await page.isDisabled("#run-swap"));
+  assert.equal(await page.locator(".run-list button").count(),3);
+  await after(()=>page.selectOption("#run-filter","endpoint"));
+  assert.equal(await page.locator(".run-list button").count(),1);
+  assert(await page.isDisabled("#run-swap"));
+  await page.selectOption("#run-filter","manual");
+  await page.getByText("선택한 조건의 이력이 없습니다").waitFor();
+  await after(()=>page.selectOption("#run-filter","file"));
+  assert.match(await page.innerText(".run-note"),/채점 기준/);
+  assert.equal(await page.locator(".run-change").filter({hasText:"기준 변경"}).count(),2);
+  const fixed=await after(()=>page.click("#run-capture"));
+  assert(!fixed.current.judge);
+  assert.equal(fixed.current.source,"file");
+  assert.equal(await page.locator(".run-list button").count(),4);
+  await page.click("#delete-run");
+  await page.click('dialog [data-action="dismiss"]');
+  assert.equal(await page.locator(".run-list button").count(),4);
+  await page.click("#delete-run");
+  await after(()=>page.click("#confirm-run-delete"));
+  assert.equal(await page.locator(".run-list button").count(),3);
+  await page.click("#clear-history");
+  await after(()=>page.click("#confirm-run-delete"),"delete");
+  await page.getByText("아직 답변 평가 이력이 없습니다").waitFor();
+  await after(()=>page.click('.history-tabs a[href="#history?kind=diagnosis"]'));
+  assert.equal(await page.locator(".run-advice b").count(),0);
+  assert.match(await page.innerText(".run-advice"),/<b>untrusted<\/b>/);
+  const recaptured = await after(()=>page.click("#run-capture"));
+  assert.equal(recaptured.current.origin,"web");
+  assert(!recaptured.current.model);
+  const previous = await page.locator("#run-base option").last().getAttribute("value");
+  const codes = await after(()=>page.selectOption("#run-base",previous));
+  assert.equal(codes.changes.RUN001,"resolved");
+  assert.match(await page.innerText(".run-detail-title"),/해결 1/);
+  assert.ok(await page.locator(".run-spark").count()>0);
+  await page.click('[data-action="theme"]');
+  await layouts();
+  await page.fill("#run-search","RUN001");
+  assert.equal(await page.locator(".run-detail").count(),1);
+  await page.click('[data-action="export"]');
+  const ready = page.waitForEvent("download");
+  await page.click('[data-action="download"]');
+  const report = require("node:fs").readFileSync(await (await ready).path(),"utf8");
+  assert(!report.includes(previous) && !report.includes("history_revision") && !report.includes("workspace"));
+  const oldest = await after(()=>page.locator(".run-list button").last().click());
+  assert.equal(oldest.previous,null);
+  assert.equal(oldest.current.id,previous);
+  await after(()=>page.selectOption("#run-target",recaptured.current.id));
+  assert.equal(await page.inputValue("#run-target"),recaptured.current.id);
+  console.log("History, swap, recovery, criteria, privacy, search, deletion and "+sizes.length*2+" extra layouts passed");
+}
+
 async function exerciseAI(page) {
   async function connect() {
     await page.selectOption("#ai-provider","compatible");
@@ -271,6 +376,7 @@ async function exerciseAI(page) {
   assert.equal(await page.inputValue("#ai-endpoint-key"),"");
   await checkExport();
   console.log("Web AI catalog, auth, diagnosis, all three grading sources, privacy and 14 extra layouts passed");
+  await exerciseHistory(page,service);
 }
 
 async function run() {
@@ -293,6 +399,7 @@ async function run() {
     await page.locator(".overview-grid").waitFor();
     assert.equal(await page.locator(".check-toggle").count(), 0, "report must be read-only");
     assert.equal(await page.locator('nav a[href="#ai"]').count(),0);
+    assert.equal(await page.locator('nav a[href="#history"]').count(),0);
     assert.equal(await page.locator('[data-action="choose"],[data-action="quit"]').count(),0);
     if (process.env.DASHBOARD_CAPTURE) {
       await page.evaluate(() => document.fonts.ready);

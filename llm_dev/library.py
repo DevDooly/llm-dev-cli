@@ -14,14 +14,12 @@ from contextlib import closing, contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import vault
+from . import history, vault
 from .files import Conflict, ProjectError, as_json, digest, is_link, parse_object, project_root
 from .providers import Client, sanitize, validate_key
 
 LIMIT = 10
-UNAVAILABLE = (
-    "최근 프로젝트와 연결 설정을 읽거나 저장할 수 없습니다. 사용자 폴더 권한을 확인하세요."
-)
+UNAVAILABLE = "최근 프로젝트, 연결 설정 또는 실행 이력을 읽거나 저장할 수 없습니다. 사용자 폴더 권한을 확인하세요."
 STALE = "저장된 연결이 바뀌었습니다. 새로고침한 뒤 다시 시도하세요."
 MOVED = "이전 폴더를 찾을 수 없거나 폴더가 바뀌었습니다. 폴더 선택으로 다시 열어 주세요."
 WRONG_TARGET = (
@@ -72,10 +70,19 @@ def _database(*, write: bool = False) -> Iterator[sqlite3.Connection]:
                     settings TEXT NOT NULL DEFAULT '', revision TEXT NOT NULL DEFAULT '',
                     slot TEXT NOT NULL DEFAULT '')"""
             )
+            history.initialize(con)
             if write:
                 con.execute("BEGIN IMMEDIATE")
             yield con
-    except (OSError, RuntimeError, sqlite3.Error, ValueError, TypeError, IndexError, OverflowError):
+    except (
+        OSError,
+        RuntimeError,
+        sqlite3.Error,
+        ValueError,
+        TypeError,
+        LookupError,
+        OverflowError,
+    ):
         raise ProjectError(UNAVAILABLE) from None
 
 
@@ -118,15 +125,44 @@ def _record(con: sqlite3.Connection, root: Path, uid: str, name: str, diag: dict
     )
 
 
-def record(root: Path, name: str, diag: dict) -> bool:
-    """History is optional. A storage problem must never invalidate a diagnostic."""
+def record(
+    root: Path,
+    name: str,
+    diag: dict | None,
+    *,
+    origin: str = "cli",
+    review: dict | None = None,
+    evaluation: history.Evaluation | None = None,
+) -> dict[str, str]:
+    """Commit a completed run as one unit. A storage problem cannot invalidate a result."""
     try:
         uid = identity(root)
         with _database(write=True) as con:
-            _record(con, root, uid, name, diag)
-        return True
+            if diag:
+                _record(con, root, uid, name, diag)
+            return history.append(con, uid, origin, diag, review, evaluation)
     except ProjectError:
-        return False
+        return {}
+
+
+def runs(root: Path, action: str, data: dict) -> dict:
+    uid = identity(root)
+    if data.get("project") != uid:
+        raise Conflict(history.STALE)
+    with _database(write=action == "delete") as con:
+        if action == "list" and set(data) == {"project"}:
+            index = history.listing(con, uid)
+            if index["evaluation"] and (baseline := history.baseline(root, uid)):
+                index["baseline"] = baseline
+            return index
+        if action == "compare" and set(data) == {"project", "current", "previous"}:
+            # Both snapshots must come from the same transaction even during pruning.
+            con.execute("BEGIN")
+            return history.compare(con, root, uid, data["current"], data["previous"])
+        if action == "delete" and set(data) == {"project", "kind", "ids"}:
+            history.delete(con, uid, data["kind"], data["ids"])
+            return history.listing(con, uid)
+    raise ProjectError(history.BAD_REQUEST)
 
 
 def _config(data: dict, *, listing: bool = False) -> dict:
@@ -189,6 +225,14 @@ def workspace(root: Path | None) -> dict:
         current = identity(root) if root else None
         state["current_id"] = current
         with _database() as con:
+            if current:
+                ids = [
+                    r["id"]
+                    for r in con.execute(
+                        "SELECT id FROM runs WHERE project=? ORDER BY rowid DESC", (current,)
+                    )
+                ]
+                state["history_revision"] = digest("".join(ids).encode())
             rows = con.execute("SELECT * FROM projects ORDER BY checked DESC").fetchall()
             paths = [Path(row["path"]) for row in rows]
             names = Counter(path.name for path in paths)
@@ -260,6 +304,7 @@ def forget(uid: str, revision: str) -> None:
             raise Conflict(STALE)
         _check_revision(row, revision)
         con.execute("DELETE FROM projects WHERE id=?", (uid,))
+        con.execute("DELETE FROM runs WHERE project=?", (uid,))
         _drop_key(row)
 
 

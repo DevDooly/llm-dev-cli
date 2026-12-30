@@ -41,6 +41,7 @@ const paths = {
   folder: "M3 5h7l2 3h9v12H3z",
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
   history: "M3 4v6h6M3.6 10a9 9 0 1 1 1.1 7M12 7v5l4 2",
+  swap: "M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4",
   power: "M12 2v9M5.2 5.8a9 9 0 1 0 13.6 0",
 };
 function icon(name, size = 18) {
@@ -99,6 +100,8 @@ function navigation() {
   }
   if (!offline && data?.ai) routes.ai = ["AI 실행", "spark"];
   else delete routes.ai;
+  if (!offline && data?.workspace) routes.history = ["이력", "history"];
+  else delete routes.history;
   const {page} = current();
   $("tabs").innerHTML = Object.entries(routes).map(([key, [label, glyph]]) =>
     `<a href="#${key}" ${page === key ? 'aria-current="page"' : ""}>${icon(glyph, 17)}${label}</a>`
@@ -193,7 +196,7 @@ function confirmForget(button) {
   const {id,revision} = button.dataset;
   const item = data.workspace.recent.find(row => row.id === id && row.revision === revision);
   if (!item) return;
-  showDialog("목록에서 삭제할까요?", `<p class="explain"><strong>${esc(item.name)}</strong>의 진단 기록${revision ?
+  showDialog("목록에서 삭제할까요?", `<p class="explain"><strong>${esc(item.name)}</strong>의 모든 진단·평가 이력${revision ?
     "과 저장한 AI 설정 및 모델 API 키를" : "을"} 이 컴퓨터에서 삭제합니다. 프로젝트 파일은 그대로 유지됩니다.</p>
     <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
       <button class="primary danger" id="forget-project">삭제하기</button></div>`);
@@ -327,7 +330,7 @@ async function shutdown() {
 function heading() {
   const {page} = current();
   const p = data.project;
-  const name = page === "overview" ? p.name : routes[page][0];
+  const name = page === "overview" ? p.name : page === "history" ? "실행 이력" : routes[page][0];
   const when = new Date(data.at);
   const timestamp = new Intl.DateTimeFormat("ko-KR", {hour12:false, hour:"2-digit", minute:"2-digit", second:"2-digit"}).format(when);
   const stack = {fastapi:"FastAPI",spring:"Spring Boot",none:"문서 전용"}[p.stack];
@@ -508,8 +511,10 @@ function diagnostics() {
       <span class="muted">${d.files}개 파일 · ${d.fail_on === "warning" ? "경고부터" : "오류부터"} 실패 처리</span></div>
     ${reviewPanel()}
     <div class="filter-bar">${chips("rule",options,ruleFilter)}
-      ${data.ai ? `<a class="secondary run-ai" href="#ai?mode=review">${icon("spark",16)}AI 프로젝트 진단</a>` :
-        `<button class="secondary" data-copy="llm-dev doctor --verbose">${icon("copy",15)} 명령 복사</button>`}
+      <div class="run-links">${data.workspace ? more("history?kind=diagnosis","진단 이력 비교") : ""}
+        ${data.ai ? `<a class="secondary run-ai" href="#ai?mode=review">${icon("spark",16)}AI 프로젝트 진단</a>` :
+          `<button class="secondary" data-copy="llm-dev doctor --verbose">${icon("copy",15)} 명령 복사</button>`}
+      </div>
     </div>${rows || empty("조건에 맞는 항목이 없습니다","다른 상태를 선택해 보세요.")}
     <p class="foot-note">코드를 실행하지 않고 찾은 정적 근거입니다. 통과한 항목도 실제 요청으로 확인하세요.${d.skipped_links ? ` 링크 ${d.skipped_links}개를 제외했습니다.` : ""}</p>
   </section>`;
@@ -565,7 +570,8 @@ function scoreCells(e, row) {
 }
 function evaluationPage() {
   const e = data.evaluation;
-  const run = data.ai ? `<a class="secondary run-ai" href="#ai?mode=judge">${icon("spark",16)}AI 답변 평가</a>` : "";
+  const run = data.ai ? `<div class="run-links">${data.workspace ? more("history?kind=evaluation","평가 이력 비교") : ""}
+    <a class="secondary run-ai" href="#ai?mode=judge">${icon("spark",16)}AI 답변 평가</a></div>` : "";
   if (!e) return `<section class="panel full">${run}${noEvaluation()}</section>`;
   const selected = current().params.get("case");
   const source = e.source === "sample" ?
@@ -715,11 +721,12 @@ function render(scroll = false) {
   if (!data.project) return welcome();
   const {page,params} = current();
   document.title = `${data.project.name} · ${routes[page][0]} · llm-dev`;
-  const body = page === "ai" ? webAI.body() :
+  const body = page === "ai" ? webAI.body() : page === "history" ? webHistory.body() :
     {overview,checks:diagnostics,tasks:tasksPage,evaluation:evaluationPage,docs:docsPage}[page]();
   const warnings = data.checklist.notices.map(n=>`<div class="info-line">${icon("warning",16)}${esc(n)}</div>`).join("");
   main.innerHTML = heading() + warnings + body;
   if (page === "ai") webAI.mount(params.get("mode"));
+  if (page === "history") webHistory.mount(params);
   $("footer").innerHTML = `<span>llm-dev <code>v${esc(data.version)}</code></span>
     <span>${offline ? "오프라인 보고서" : data.project.demo ? "임시 프로젝트 · 종료 시 초기화" : data.edit_key ? "로컬 · 체크리스트 수정과 AI 결과 저장 가능" : data.ai ? "로컬 · 프로젝트 파일 읽기 전용" : "읽기 전용"}</span>`;
   if (scroll) window.scrollTo({top:0,behavior:"instant"});
@@ -781,7 +788,7 @@ async function copy(text) {
 function exportOptions() {
   if (!data) return;
   showDialog("결과 내보내기",`
-    <p class="explain">작업 제목과 파일명이 포함됩니다. 공유 전에 확인하세요.</p>
+    <p class="explain">JSON에는 현재 프로젝트 요약만 포함됩니다. 인쇄할 때는 화면에 표시된 내용이 포함되니 공유 전에 확인하세요.</p>
     <button class="menu-btn" data-action="download">${icon("download")} JSON 요약 내려받기${icon("right",16)}</button>
     <button class="menu-btn" data-action="print">${icon("print")} 현재 화면 인쇄 · PDF 저장${icon("right",16)}</button>
     <h3>단일 HTML 보고서 만들기</h3>${commandRow("llm-dev report -o review.html")}`);

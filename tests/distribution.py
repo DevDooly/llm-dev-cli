@@ -91,10 +91,16 @@ def desktop(command, workspace, env):
             session = reopened["workspace"]["session"]
             assert reopened["workspace"]["profile"]["model"] == "gemma:4b"
             assert not reopened["workspace"]["profile"]["has_key"]
+            runs = json.loads(fetch("/api/history/list", session, {"project": recent[0]["id"]}))
+            assert runs["diagnosis"][0]["origin"] == "open"
+            assert [r["origin"] for r in runs["evaluation"]] == ["web", "web", "cli"]
         finally:
             assert json.loads(fetch("/api/project/quit", session))["closed"]
         assert process.wait(timeout=15) == 0
-        print("  desktop launch / recent project / restored profile / shutdown passed", flush=True)
+        print(
+            "  desktop launch / recent project / restored profile & history / shutdown passed",
+            flush=True,
+        )
     finally:
         if process.poll() is None:
             process.terminate()
@@ -163,6 +169,8 @@ def dashboard(command, workspace, target, env):
 
         assert b"/assets/ai.js" in fetch("/")
         assert b"ai-form" in fetch("/assets/ai.js")
+        assert b"/assets/history.js" in fetch("/")
+        assert b"run-comparison" in fetch("/assets/history.js")
         data = fetch("/api/snapshot")
         assert not data["edit_key"]
         ws = data["workspace"]
@@ -196,7 +204,28 @@ def dashboard(command, workspace, target, env):
             assert answer["evaluation"]["graded"] == 2
             assert answer["evaluation"]["quality_failed"] == 1
             assert hits == ["models", "internal", "internal", "internal"]
-        print("  live dashboard / web model catalog / diagnosis / grading passed", flush=True)
+            project = {"project": ws["current_id"]}
+            previous = answer["history"]["evaluation"]
+            payload.update(op="judge", job=secrets.token_hex(16), min_score=1)
+            current = fetch("/api/ai", payload, key)["history"]["evaluation"]
+            pair = fetch(
+                "/api/history/compare",
+                {**project, "current": current, "previous": previous},
+                ws["session"],
+            )
+            assert pair["previous"]["passed"] == 1 and pair["current"]["passed"] == 2
+            assert pair["changes"]["limit"] == "criteria"
+            assert not any(
+                v in json.dumps(pair, ensure_ascii=False)
+                for v in ["500권", "검증용 피드백", "signatures", options[-1]]
+            )
+            index = fetch("/api/history/list", project, ws["session"])
+            assert index["diagnosis"][0]["id"] == answer["history"]["diagnosis"]
+            assert len(index["evaluation"]) == 3 and index["evaluation"][0]["id"] == current
+        print(
+            "  live dashboard / web catalog / diagnosis / grading / history comparison passed",
+            flush=True,
+        )
     finally:
         process.stdin.close()
         assert process.wait(timeout=15) == 0

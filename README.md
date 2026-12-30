@@ -8,20 +8,21 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ## 설치 없이 시작하기
 
-| 환경 | v1.3.0 다운로드 | 실행 방법 |
+| 환경 | v1.4.0 다운로드 | 실행 방법 |
 | --- | --- | --- |
-| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.3.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
-| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.3.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
-| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.3.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
+| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.4.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
+| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.4.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
+| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.4.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
 
 1. 기본 브라우저가 열리면 **프로젝트 폴더 선택**을 누릅니다. 실행 파일을 프로젝트 안으로 옮길 필요가 없습니다.
 2. 운영체제의 폴더 선택 창에서 프로젝트 최상위 폴더를 엽니다. **개요**에 코드 진단과 체크리스트가 표시됩니다. 정적 진단은 초기화나 API 키 없이 실행됩니다.
 3. **진단**에서 문제 위치를 확인하거나 **AI 실행**에서 모델을 연결해 개선 제안과 답변 품질 점수를 확인하세요.
 4. 다음부터는 시작 화면의 **최근 진단한 프로젝트**나 이름 옆의 **최근 프로젝트**에서 선택하면 다시 진단합니다. 다른 폴더는 **폴더 변경**으로 엽니다.
+5. **이력**에서 **프로젝트 진단** 또는 **답변 평가**를 고르면 이전 실행과 비교할 수 있습니다.
 
 ![프로젝트 폴더 선택과 최근 진단 시각, 오류와 경고 수, AI 설정 저장 여부](docs/images/project-picker.png)
 
-더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 최근 기록과 저장한 연결은 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.3.0)를 확인하세요.
+더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 진단·평가 이력과 저장한 연결은 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.4.0)를 확인하세요.
 
 ## 먼저 체험하기
 
@@ -77,7 +78,17 @@ llm-dev view --edit --open
 
 ![로컬 대시보드에서 API 키와 모델을 선택하고 프로젝트 진단과 응답 파일 평가를 함께 실행하는 화면](docs/images/dashboard-ai.png)
 
-기본 설정은 프로젝트 파일을 변경하지 않습니다. 결과를 남기려면 `llm-dev view --edit --open`으로 시작하고 **결과를 프로젝트에 저장**을 선택하세요. 직접 입력한 사례는 저장하지 않습니다. [웹의 데이터 전송과 키 관리](docs/ai.md#웹-대시보드에서-실행하기)에서 저장 범위를 확인할 수 있습니다.
+로컬 실행 이력은 자동으로 남습니다. 프로젝트의 기준 파일도 갱신하려면 `llm-dev view --edit --open`으로 시작하고 **결과를 프로젝트에 저장**을 선택하세요. [웹의 데이터 전송과 키 관리](docs/ai.md#웹-대시보드에서-실행하기)에서 저장 범위를 확인할 수 있습니다.
+
+## 이전 결과와 비교하기
+
+1. **이력 → 프로젝트 진단**에서 **다시 진단**을 누르면 현재 코드를 검사합니다. **변경**을 눌러 새 문제와 해결된 규칙을 확인하세요.
+2. **이력 → 답변 평가**에서 **응답 파일 평가**로 고정 조건을 검사하거나 **AI 답변 평가**로 모델을 사용해 채점합니다. AI 실행 결과의 **평가 이력 비교**로 바로 이동할 수도 있습니다.
+3. **기준 실행**과 **비교 실행**을 선택합니다. 아래 예시에서는 두 답변 중 하나를 고쳐 통과율이 50%에서 100%로 올랐습니다. **회귀·회복**을 누르면 통과 여부가 바뀐 사례만 남습니다.
+
+![답변 평가 실행 4건 중 두 결과를 비교한 화면. 정확성 평균이 3점에서 5점으로 올랐고 loan 사례가 회복됐습니다.](docs/images/history.png)
+
+같은 컴퓨터와 사용자 계정에서 CLI와 대시보드가 이력을 공유합니다. 프로젝트별로 진단과 평가를 각각 최근 100회까지 보관합니다. 직접 입력한 답변도 점수 변화를 볼 수 있습니다. 질문·답변 원문, 채점 사유와 API 키는 이력에 저장하지 않습니다. [비교 기준과 이력 삭제 방법](docs/cli.md#실행-이력과-비교)을 확인하세요.
 
 ### 터미널
 

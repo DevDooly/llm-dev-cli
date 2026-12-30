@@ -7,8 +7,9 @@ import sys
 
 from . import __version__, ai_cli, library, terminal
 from .doctor import diagnose, sarif
-from .evaluation import CASES, evaluate
+from .evaluation import CASES, prepare_evaluation
 from .files import Conflict, ProjectError, as_json, project_root
+from .history import Evaluation
 from .project import GATES, GUIDES, MODES, PRESETS, STACKS, configure, load_settings
 from .scaffold import plan
 from .tasks import collect, set_task
@@ -268,7 +269,7 @@ def execute(args: argparse.Namespace) -> int:
                 f"{state}  {terminal.clean(data['label'])}  ·  {terminal.clean(data['path'])}:{data['line']}"
             )
     elif command == "eval":
-        data = evaluate(
+        evaluation = prepare_evaluation(
             root,
             cases_path=args.cases,
             predictions=args.predictions,
@@ -280,6 +281,15 @@ def execute(args: argparse.Namespace) -> int:
             no_regressions=args.no_regressions,
             judge=ai_cli.judge(args, ai_cli.connect(args)) if args.judge else None,
         )
+        data = evaluation.run()
+        if evaluation.source != "sample":
+            batch = Evaluation(
+                data,
+                evaluation.cases,
+                evaluation.judge.profile() if evaluation.judge else None,
+                no_regressions=evaluation.no_regressions,
+            )
+            library.record(root, name, None, evaluation=batch)
         code = int(not data["ok"])
         if output != "json":
             terminal.show_eval(data, name)

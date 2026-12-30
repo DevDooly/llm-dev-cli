@@ -28,6 +28,11 @@ def main():
         graded_root = Path(temp) / "graded"
         seed_demo(graded_root)
         examples(graded_root)
+        issue = graded_root / "previous.py"
+        issue.write_bytes(b"eval(data)\n")
+        with redirect_stdout(io.StringIO()):
+            assert cli(["doctor", "--json", "-d", str(graded_root)]) == 1
+        issue.unlink()
         graded = Path(temp) / "graded.html"
         with (
             model() as (options, hits),
