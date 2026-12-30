@@ -8,7 +8,7 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ## 설치 없이 시작하기
 
-[Windows x64 실행 파일](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.0.0/llm-dev.exe) · [macOS Apple Silicon 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.0.0/llm-dev-macos-arm64.tar.gz) · [체크섬과 릴리스 안내](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.0.0)
+[Windows x64 실행 파일](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.1.0/llm-dev.exe) · [macOS Apple Silicon 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.1.0/llm-dev-macos-arm64.tar.gz) · [체크섬과 릴리스 안내](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.1.0)
 
 Windows에서는 다운로드한 폴더의 PowerShell에서 `.\llm-dev.exe demo --open`을 실행하세요. macOS에서는 `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 다음 `./llm-dev demo --open`으로 시작합니다. Windows 파일은 코드 서명이 없고 macOS 파일은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다.
 
@@ -47,11 +47,26 @@ llm-dev view --edit --open
 | `status` | Markdown에서 Day 0~5의 완료율과 다음 작업 집계 |
 | `task` | 작업 ID로 체크박스 하나를 완료하거나 다시 열기 |
 | `eval` | 고정된 질문에 대해 로컬 API 또는 저장한 응답 검증. 이전 결과와 비교 |
-| `view` | 로컬 대시보드에서 진단, 작업, 평가 사례와 문서 검색 |
+| `view` | 대시보드에서 AI 진단과 품질 평가 실행, 작업과 문서 검색 |
 | `report` | 공유할 HTML, Markdown, JSON 보고서 생성 |
 | `demo` | 임시 데이터로 체험하거나 오프라인 예제 파일 생성 |
 
 ## 모델로 프로젝트와 답변 검토하기
+
+### 웹 대시보드
+
+프로젝트 폴더에서 `llm-dev view --open`을 실행하고 **AI 실행**을 엽니다. 실행 파일과 프로젝트가 다른 폴더에 있다면 `-d "프로젝트 경로"`를 추가하세요.
+
+1. 제공자를 고르고 필요한 경우 API 키를 입력합니다. **목록 불러오기**로 모델을 선택하거나 모델 ID를 직접 입력합니다.
+2. **연결 확인**으로 짧은 응답 생성을 시험할 수 있습니다. 유료 모델은 비용이 발생할 수 있습니다.
+3. **프로젝트 진단**, **답변 평가**, **둘 다 실행** 중 하나를 고릅니다. 질문과 실제 답변을 붙여 넣거나 프로젝트의 응답 파일 또는 로컬 API를 평가할 수 있습니다.
+4. 보낼 정보와 요청 건수를 확인하고 실행합니다. 진단 제안과 정확성·관련성·안전성 점수, 사례별 판정 사유가 화면에 표시됩니다.
+
+![로컬 대시보드에서 API 키와 모델을 선택하고 프로젝트 진단과 응답 파일 평가를 함께 실행하는 화면](docs/images/dashboard-ai.png)
+
+기본 설정은 프로젝트 파일을 변경하지 않습니다. 결과를 남기려면 `llm-dev view --edit --open`으로 시작하고 **결과를 프로젝트에 저장**을 선택하세요. 직접 입력한 사례는 저장하지 않습니다. [웹의 데이터 전송과 키 관리](docs/ai.md#웹-대시보드에서-실행하기)에서 저장 범위를 확인할 수 있습니다.
+
+### 터미널
 
 프로젝트 폴더에서 `llm-dev ai`를 실행하면 모델과 검토 범위를 선택할 수 있습니다. OpenAI, Claude, Gemini, Ollama의 Gemma 등 로컬 모델과 OpenAI 호환 사내 서버를 지원합니다. 키가 필요한 경우 터미널에서 화면에 표시하지 않고 입력합니다. 키를 저장소에 적지 마세요.
 
@@ -112,7 +127,7 @@ llm-dev init ./team-rag --docker-mode remote_es --es-host logs.example.org --es-
 - **진단**은 파일에 남은 근거를 검사합니다. 기본적으로 오류 한 건이면 종료 코드가 1입니다. 경고도 차단하려면 `--strict`를 사용하세요. 실제 인증, 권한과 격리 동작은 서비스에서 검증해야 합니다.
 - **진행률**은 사람이 확인한 작업의 비율입니다. 새 프로젝트에서는 모든 항목이 미완료로 시작합니다.
 - **평가**는 문구, 출처, 응답 경로와 지정한 수치 한도를 비교합니다. 문장 전체의 사실성은 별도 검토가 필요합니다.
-- **대시보드**는 `127.0.0.1:8899`에서 읽기 전용으로 시작합니다. `--edit`는 루프백에서만 사용할 수 있습니다. `Ctrl+K`로 작업, 진단, 사례, 문서를 찾을 수 있습니다.
+- **대시보드**는 `127.0.0.1:8899`에서 시작합니다. AI 실행과 `--edit`는 루프백에서만 사용할 수 있습니다. `Ctrl+K`로 작업, 진단, 사례, 문서를 찾을 수 있습니다.
 - **보고서**에는 파일명과 작업 제목이 들어갑니다. `--include-docs`를 사용하면 Markdown 본문도 포함하므로 공유 전에 내용을 살펴보세요.
 
 ## 문서

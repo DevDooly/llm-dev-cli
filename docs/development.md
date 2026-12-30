@@ -13,6 +13,7 @@
 | `providers.py`, `insights.py`, `ai_cli.py` | 모델 요청, 진단 제안, 답변 채점, 명시적인 키 입력과 전송 범위 관리 |
 | `evaluation.py` | JSONL 검증, 로컬 HTTP 요청, 사례별 판정과 기준 비교 |
 | `dashboard.py`, `server.py`, `assets/` | 같은 프로젝트 데이터를 읽는 오프라인 보고서와 웹 화면 |
+| `web_ai.py`, `assets/ai.js` | 루프백 전용 모델 목록 조회, 요청 검증, 작업 진행률과 중단, 진단과 평가 |
 
 실행 진입점은 `llm_dev.cli:main`이다. 대화형 메뉴도 선택을 CLI 인자로 변환해 같은 함수를 사용한다. 데이터베이스가 필요 없다. 프로젝트 설정과 검토 기록, 평가 사례는 저장소에서 검토할 수 있다. 백업과 개인 평가 기준은 프로젝트의 `.llm-dev/`에 남는다.
 
@@ -52,7 +53,7 @@ npx playwright install chromium
 python -m tests.browser
 ```
 
-이미 설치된 Chromium을 쓸 때는 `CHROMIUM_BINARY`를 지정할 수 있다. 브라우저 테스트는 저장한 HTML과 라이브 서버를 열어 검색, 테마, 원문 보기, 내보내기, 양방향 체크박스 수정과 다섯 화면의 반응형 레이아웃을 확인한다. `DASHBOARD_CAPTURE`를 PNG 경로로 지정하면 체험 화면을 저장한다. 대시보드 자산에는 JavaScript 빌드 단계나 Node 런타임이 필요 없다.
+이미 설치된 Chromium을 쓸 때는 `CHROMIUM_BINARY`를 지정할 수 있다. 브라우저 테스트는 저장한 HTML과 라이브 서버를 열어 검색, 테마, 원문 보기, 내보내기, 양방향 체크박스 수정과 여섯 화면의 반응형 레이아웃을 확인한다. 루프백 모의 모델로 키 입력, 모델 조회, 연결 검사, 진단, 세 가지 평가 입력, 저장과 키 제거도 확인한다. `DASHBOARD_CAPTURE`를 PNG 경로로 지정하면 체험 화면을 저장한다. 대시보드 자산에는 JavaScript 빌드 단계나 Node 런타임이 필요 없다.
 
 ## 배포 파일
 
@@ -73,7 +74,7 @@ $wheel = (Get-ChildItem dist -Filter '*.whl').FullName
 python -m tests.distribution $wheel dist/llm-dev.exe dist/llm-dev.pyz
 ```
 
-검증기는 소스 트리 밖에서 실행한다. wheel은 빈 가상환경에 `--no-index --no-deps`로 설치하고 진입점을 실행한다. 생성된 앱과 가이드, 진단 실패 코드, 체크박스 편집, 평가 데이터, HTML 자산을 확인한다. 테스트 전용 루프백 모델 서버로 키 인증, AI 제안과 저품질 답변 차단도 검증한다. 실제 클라우드 키가 필요 없다.
+검증기는 소스 트리 밖에서 실행한다. wheel은 빈 가상환경에 `--no-index --no-deps`로 설치하고 진입점을 실행한다. 생성된 앱과 가이드, 진단 실패 코드, 체크박스 편집, 평가 데이터, HTML 자산을 확인한다. 배포 파일에서 대시보드를 직접 시작해 전용 루프백 모델 서버로 모델 목록, 키 인증, AI 제안과 저품질 답변 차단도 검증한다. 실제 클라우드 키가 필요 없다.
 
 ## 팀 워크플로
 

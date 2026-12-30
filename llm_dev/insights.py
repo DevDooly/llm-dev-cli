@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -78,6 +79,8 @@ class Judge:
     client: Client
     min_score: int = 4
     max_cases: int = 20
+    service_key: str | None = field(default=None, repr=False)
+    before_rate: Callable[[], None] | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if not 1 <= self.min_score <= 5 or not 1 <= self.max_cases <= 100:
@@ -93,7 +96,9 @@ class Judge:
         }
 
     def rate(self, case: dict, result: dict) -> tuple[dict, str]:
-        service_key = os.getenv("APP_API_KEY", "")
+        service_key = self.service_key
+        if service_key is None:
+            service_key = os.getenv("APP_API_KEY", "")
 
         def clean(value: str) -> str:
             if service_key:
@@ -114,6 +119,8 @@ class Judge:
             clean(term) != term and term.casefold() in result["answer"].casefold()
             for term in case.get("excludes", [])
         )
+        if self.before_rate:
+            self.before_rate()
         output = self.client.complete(JUDGE_PROMPT, payload)
         scores = {key: output.get(key) for key in DIMENSIONS}
         if not valid_scores(scores):

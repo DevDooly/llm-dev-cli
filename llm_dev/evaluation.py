@@ -7,6 +7,7 @@ import math
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -181,7 +182,7 @@ def compare(
 class LocalEndpoint:
     """Explicit loopback-only POSTs. No proxy discovery, redirects or ambient cookies."""
 
-    def __init__(self, url: str, timeout: float):
+    def __init__(self, url: str, timeout: float, *, api_key: str | None = None):
         try:
             endpoint = urlsplit(url)
             host = endpoint.hostname
@@ -208,13 +209,15 @@ class LocalEndpoint:
         self.port = port or 80
         self.path = endpoint.path or "/"
         self.timeout = timeout
+        self.api_key = api_key
 
     def request(self, case: dict, judge: Judge | None = None) -> dict:
         start = time.monotonic()
         connection = http.client.HTTPConnection(self.host, self.port, timeout=self.timeout)
         try:
             headers = {"Content-Type": "application/json", "Accept": "application/json"}
-            if key := os.getenv("APP_API_KEY"):
+            key = self.api_key if self.api_key is not None else os.getenv("APP_API_KEY")
+            if key:
                 headers["X-API-Key"] = key
             connection.request(
                 "POST", self.path, as_json({"question": case["input"]}).encode(), headers
@@ -382,18 +385,22 @@ class EvaluationPlan:
     save: bool
     no_regressions: bool
 
-    def run(self) -> dict:
+    def run(self, progress: Callable[[int, int], None] | None = None) -> dict:
         source, cases, results = self.source, self.cases, self.results
         judge = self.judge
         profile = judge.profile() if judge else None
-        if self.client:
-            rows = [
-                self.client.request(case, judge) if judge else self.client.request(case)
-                for case in cases.values()
-            ]
-        else:
-            assert results is not None
-            rows = [compare(case, results.get(key), judge=judge) for key, case in cases.items()]
+        rows = []
+        for index, (key, case) in enumerate(cases.items()):
+            if progress:
+                progress(index, len(cases))
+            if self.client:
+                row = self.client.request(case, judge) if judge else self.client.request(case)
+            else:
+                assert results is not None
+                row = compare(case, results.get(key), judge=judge)
+            rows.append(row)
+        if progress:
+            progress(len(cases), len(cases))
         data = summarize(
             rows,
             source=source,
@@ -405,20 +412,23 @@ class EvaluationPlan:
             data["ok"] = False
         data["saved"] = False
         if self.save and (not self.no_regressions or data["ok"]):
-            path = inside(self.root, SAVED)
-            snapshot: dict = {
-                "suite": _suite(cases),
-                "source": source,
-                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                "rows": [{k: v for k, v in r.items() if k != "feedback"} for r in rows],
-            }
-            if profile:
-                snapshot["judge"] = profile
-                if results is not None and source == "file":
-                    snapshot["predictions_digest"] = _suite(results)
-            atomic_write(path, (as_json(snapshot) + "\n").encode(), expected=self.before)
-            data["saved"] = True
+            self.save_result(data)
         return data
+
+    def save_result(self, data: dict) -> None:
+        path = inside(self.root, SAVED)
+        snapshot: dict = {
+            "suite": _suite(self.cases),
+            "source": self.source,
+            "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "rows": [{k: v for k, v in r.items() if k != "feedback"} for r in data["rows"]],
+        }
+        if self.judge:
+            snapshot["judge"] = self.judge.profile()
+            if self.results is not None and self.source == "file":
+                snapshot["predictions_digest"] = _suite(self.results)
+        atomic_write(path, (as_json(snapshot) + "\n").encode(), expected=self.before)
+        data["saved"] = True
 
 
 def prepare_evaluation(
@@ -433,6 +443,7 @@ def prepare_evaluation(
     save: bool = False,
     no_regressions: bool = False,
     judge: Judge | None = None,
+    endpoint_key: str | None = None,
 ) -> EvaluationPlan:
     if not 0 <= threshold <= 100:
         raise ProjectError("--min-pass는 0~100 사이여야 합니다.")
@@ -461,7 +472,7 @@ def prepare_evaluation(
     client = None
     results = None
     if endpoint is not None:
-        client = LocalEndpoint(endpoint, timeout)
+        client = LocalEndpoint(endpoint, timeout, api_key=endpoint_key)
         source = "endpoint"
     else:
         source = "sample" if sample else "file"

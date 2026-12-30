@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import secrets
+import sys
 import threading
 import time
 import webbrowser
@@ -16,16 +17,28 @@ from .dashboard import snapshot
 from .files import Conflict, ProjectError, as_json, decode, parse_object, resource
 from .inspection import redact
 from .tasks import collect, public_path, set_task
+from .web_ai import MAX_BODY, WebAI, capabilities
 
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/assets/app.css": ("app.css", "text/css"),
     "/assets/app.js": ("app.js", "text/javascript"),
+    "/assets/ai.js": ("ai.js", "text/javascript"),
 }
+AI_PATHS = ("/api/ai", "/api/ai/status", "/api/ai/cancel")
 
 
 class Dashboard(ThreadingHTTPServer):
-    def __init__(self, root: Path, host: str, port: int, edit: bool, demo: bool):
+    def __init__(
+        self,
+        root: Path,
+        host: str,
+        port: int,
+        edit: bool,
+        demo: bool,
+        *,
+        ca_file: str | None = None,
+    ):
         host = "127.0.0.1" if host == "localhost" else host
         try:
             address = ipaddress.IPv4Address(host)
@@ -35,6 +48,8 @@ class Dashboard(ThreadingHTTPServer):
             raise ProjectError("--port는 0~65535 범위에서 선택하세요.")
         self.token = ""
         if not address.is_loopback:
+            if ca_file:
+                raise ProjectError("외부 읽기 전용 대시보드에서는 모델 CA를 설정할 수 없습니다.")
             if edit:
                 raise ProjectError("체크박스 수정은 로컬 루프백에서만 허용됩니다.")
             self.token = os.environ.get("LLM_DEV_VIEW_TOKEN", "")
@@ -48,6 +63,7 @@ class Dashboard(ThreadingHTTPServer):
                     "외부 읽기 전용 접속에는 LLM_DEV_VIEW_TOKEN 환경변수(공백 없는 영문, 숫자, 기호 16자 이상)가 필요합니다."
                 )
         self.edit_key = secrets.token_urlsafe(32) if edit else None
+        self.ai = WebAI(ca_file) if address.is_loopback else None
         self.root = root
         self.demo = demo
         self.lock = threading.Lock()
@@ -66,8 +82,15 @@ class Dashboard(ThreadingHTTPServer):
         with self.lock:
             if self.cached is None or time.monotonic() >= self.expires:
                 self.cached = snapshot(self.root, demo=self.demo)
+                if self.ai and not self.token:
+                    self.cached["ai"] = capabilities(
+                        self.root, self.ai.session, self.cached["evaluation"]
+                    )
                 self.expires = time.monotonic() + 0.75
-            return {**self.cached, "edit_key": self.edit_key}
+            report = {**self.cached, "edit_key": self.edit_key}
+            if self.token:
+                report.pop("ai", None)
+            return report
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -107,7 +130,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def _allowed(self, path: str) -> bool:
         host = self.headers.get("Host", "").lower()
-        if not self.server.token and host not in self.server.hosts:
+        if len(self.headers.get_all("Host", [])) != 1 or (
+            not self.server.token and host not in self.server.hosts
+        ):
             self._error(403, "호스트를 확인하세요.")
             return False
         if self.server.token and path not in ASSETS:
@@ -161,23 +186,41 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._allowed(self.path):
             return
-        if self.path != "/api/task" or not self.server.edit_key:
-            return self._error(403, "작업 수정이 허용되지 않았습니다.")
+        ai = self.server.ai if self.path in AI_PATHS else None
+        expected = ai.session if ai else self.server.edit_key if self.path == "/api/task" else None
+        if not expected or self.server.token:
+            return self._error(403, "로컬 대시보드에서만 허용되는 작업입니다.")
         origin = self.headers.get("Origin")
         provided = self.headers.get("X-LLM-Dev", "").encode()
-        if origin != "http://" + self.headers.get("Host", "") or not secrets.compare_digest(
-            provided, self.server.edit_key.encode()
+        if (
+            origin != "http://" + self.headers.get("Host", "")
+            or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
+            or len(self.headers.get_all("Origin", [])) != 1
+            or len(self.headers.get_all("X-LLM-Dev", [])) != 1
+            or not secrets.compare_digest(provided, expected.encode())
         ):
             return self._error(403, "세션을 확인하세요. 새로고침이 필요합니다.")
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if (
-                not 1 <= length <= 1024
+                not 1 <= length <= (MAX_BODY if self.path == "/api/ai" else 1024)
+                or len(self.headers.get_all("Content-Length", [])) != 1
                 or self.headers.get_content_type() != "application/json"
-                or self.headers.get("Transfer-Encoding")
+                or "Transfer-Encoding" in self.headers
             ):
                 return self._error(400, "요청 본문 형식을 확인하세요.")
-            data = parse_object(decode(self.rfile.read(length), "request"), "request")
+            body = self.rfile.read(length)
+            if len(body) != length:
+                return self._error(400, "요청 본문이 잘렸습니다.")
+            data = parse_object(decode(body, "request"), "request")
+            if ai:
+                result = ai.handle(
+                    self.server.root, self.path, data, editable=bool(self.server.edit_key)
+                )
+                if result.get("saved"):
+                    with self.server.lock:
+                        self.server.cached = None
+                return self._json(200, result)
             if (
                 set(data) != {"id", "done", "revision"}
                 or type(data["done"]) is not bool
@@ -189,11 +232,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.cached = None
                 set_task(self.server.root, data["id"], data["done"], data["revision"])
             return self._json(200, self.server.report())
-        except Conflict:
+        except Conflict as exc:
+            if ai:
+                return self._error(409, str(exc))
             return self._error(409, "다른 곳에서 문서가 변경됐습니다. 새로고침 후 다시 선택하세요.")
         except (ConnectionError, TimeoutError):
             return
-        except (ValueError, ProjectError, OSError):
+        except ProjectError as exc:
+            return self._error(400, str(exc) if ai else "요청 또는 문서를 확인하세요.")
+        except (ValueError, OSError):
             return self._error(400, "요청 또는 문서를 확인하세요.")
 
 
@@ -205,17 +252,32 @@ def serve(
     edit: bool = False,
     auto_open: bool = False,
     demo: bool = False,
+    ca_file: str | None = None,
+    stop_on_eof: bool = False,
 ):
-    with Dashboard(root, host, port, edit, demo) as server:
+    with Dashboard(root, host, port, edit, demo, ca_file=ca_file) as server:
         server.report()
         local = "127.0.0.1" if host in ("localhost", "0.0.0.0") else host
         url = f"http://{local}:{server.server_port}/"
-        mode = "체크박스 수정 가능" if edit else "읽기 전용"
+        mode = "체크박스 수정 · AI 결과 저장 가능" if edit else "읽기 전용"
+        if server.ai:
+            mode = "로컬 AI 실행 · " + mode
         print(f"llm-dev  ·  {mode}  ·  {url}  ·  Ctrl+C로 종료", flush=True)
         if server.token:
             print(f"외부 바인딩 {host}  ·  HTTP 연결입니다. 신뢰할 수 있는 경로에서만 열어 주세요.")
         if auto_open:
             webbrowser.open(url)
+        if stop_on_eof:
+
+            def watch_input():
+                try:
+                    while os.read(sys.stdin.fileno(), 4096):
+                        pass
+                except (OSError, ValueError):
+                    pass
+                server.shutdown()
+
+            threading.Thread(target=watch_input, daemon=True).start()
         try:
             server.serve_forever()
         except KeyboardInterrupt:

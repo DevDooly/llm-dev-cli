@@ -34,7 +34,11 @@ def main():
             assert hits == ["internal"] * 3
         export_report(graded_root, str(graded), "html", demo=True)
         previous = collect(root).summary()
-        with running(root, True) as server:
+        with (
+            running(root, True) as server,
+            running(graded_root, True) as editable,
+            model() as (options, hits),
+        ):
             subprocess.run(
                 [
                     "node",
@@ -42,10 +46,25 @@ def main():
                     f"http://127.0.0.1:{server.server_port}/",
                     report.as_uri(),
                     graded.as_uri(),
+                    f"http://127.0.0.1:{editable.server_port}/",
+                    options[-1],
                 ],
                 check=True,
                 timeout=120,
             )
+            assert hits == [
+                "models",
+                "alt",
+                "alt",
+                "alt",
+                "internal",
+                "internal",
+                "internal",
+                "service",
+                "internal",
+                "service",
+                "internal",
+            ]
         final = collect(root).summary()
         assert previous["done"] == final["done"], (
             "the second edit should restore the original marker"

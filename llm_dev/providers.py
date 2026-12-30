@@ -81,6 +81,10 @@ def _key(provider: str, *, ask: bool, stdin: bool) -> str:
                 ) from None
     if not value and provider == "compatible" and not (ask or stdin):
         return ""
+    return validate_key(value)
+
+
+def validate_key(value: str) -> str:
     if not re.fullmatch(r"[!-~]{1,1024}", value):
         raise ProjectError("키가 비었거나 공백, 제어 문자 또는 허용 길이를 확인해야 합니다.")
     return value
@@ -183,6 +187,28 @@ class Client:
         provider = provider or os.getenv("LLM_DEV_PROVIDER") or "ollama"
         if provider == "claude":
             provider = "anthropic"
+        if provider == "compatible":
+            base_url = base_url or os.getenv("LLM_DEV_BASE_URL")
+        model = model or os.getenv("LLM_DEV_MODEL")
+        if not model and provider == "ollama":
+            model = os.getenv("OLLAMA_MODEL")
+        client = cls.configured(provider, model, base_url, timeout, auth, ca_file=ca_file)
+        client.authorize(_key(provider, ask=ask, stdin=stdin))
+        return client
+
+    @classmethod
+    def configured(
+        cls,
+        provider: str,
+        model: str | None,
+        base_url: str | None,
+        timeout: float,
+        auth: str,
+        *,
+        ca_file: str | None = None,
+        listing: bool = False,
+    ) -> Client:
+        """Resolve only explicit settings. Web requests must never inherit CLI credentials."""
         if provider not in PROVIDERS:
             raise ProjectError(
                 f"모델 제공자를 확인하세요. 사용 가능 값은 {', '.join(PROVIDERS)}입니다."
@@ -199,7 +225,7 @@ class Client:
             raise ProjectError("인증 헤더와 추가 CA는 compatible에서만 지정할 수 있습니다.")
         base, default, _ = DEFAULTS[provider]
         if provider == "compatible":
-            base = base_url or os.getenv("LLM_DEV_BASE_URL", "")
+            base = base_url or ""
             if not base:
                 raise ProjectError(
                     "사내 서버의 --base-url을 지정하세요. 예) https://llm.example.com/v1"
@@ -209,42 +235,75 @@ class Client:
         target = Target.parse(base, provider)
         if ca_file and target.scheme != "https":
             raise ProjectError("--ca-file에는 HTTPS 주소가 필요합니다.")
-        model = (
-            model
-            or os.getenv("LLM_DEV_MODEL")
-            or (os.getenv("OLLAMA_MODEL") if provider == "ollama" else None)
-            or default
-        )
-        if not valid_model(model) and (model or provider != "ollama"):
+        model = model or default
+        if not listing and not valid_model(model) and (model or provider != "ollama"):
             raise ProjectError("--model에 사용할 모델 ID를 입력하세요.")
-        secret = _key(provider, ask=ask, stdin=stdin)
-        if secret and secret in model:
+        return cls(provider, model, target, timeout, ca_file=ca_file, auth=auth)
+
+    def authorize(self, secret: str, *, listing: bool = False) -> None:
+        if self.provider == "ollama" and secret:
+            raise ProjectError("로컬 Ollama에는 키를 보내지 않습니다.")
+        if not secret and self.provider in CLOUD:
+            raise ProjectError("선택한 제공자의 API 키를 입력하세요.")
+        if secret and secret in self.model:
             raise ProjectError("키를 모델명으로 사용할 수 없습니다.")
-        client = cls(provider, model, target, timeout, secret, ca_file, auth)
-        if provider == "ollama":
-            client._select_local()
-        return client
+        self.secret = validate_key(secret) if secret else ""
+        if self.provider == "ollama" and not listing:
+            self._select_local()
+
+    def _local_names(self, path: str) -> list[str]:
+        models = self._request(path).get("models")
+        if not isinstance(models, list):
+            raise ProjectError("Ollama 모델 목록을 읽을 수 없습니다.")
+        return [
+            m["name"]
+            for m in models
+            if isinstance(m, dict)
+            and valid_model(m.get("name"))
+            and not (m.get("remote_host") or m.get("remote_model"))
+            and not re.search(r"[:_-]cloud(?:$|[-:])", m["name"], re.I)
+        ]
+
+    def models(self) -> list[str]:
+        """Read one bounded page. Keep only valid IDs, never any server-supplied labels."""
+        if self.provider == "ollama":
+            names = self._local_names("/api/tags")
+        else:
+            gemini = self.provider == "gemini"
+            path = {"gemini": "/models?pageSize=1000", "anthropic": "/models?limit=1000"}
+            response = self._request(path.get(self.provider, "/models"))
+            entries = response.get("models" if gemini else "data")
+            if not isinstance(entries, list):
+                raise ProjectError("모델 목록을 읽지 못했습니다. 모델 ID를 직접 입력하세요.")
+            names = []
+            for item in entries:
+                if not isinstance(item, dict):
+                    continue
+                name = item.get("name" if gemini else "id")
+                if not isinstance(name, str):
+                    continue
+                if gemini:
+                    methods = item.get("supportedGenerationMethods", ["generateContent"])
+                    if not isinstance(methods, list) or "generateContent" not in methods:
+                        continue
+                    name = name.removeprefix("models/")
+                if valid_model(name) and not (self.secret and self.secret in name):
+                    names.append(name)
+        if not names:
+            if self.provider == "ollama":
+                raise ProjectError("설치된 로컬 모델이 없습니다. ollama list로 확인하세요.")
+            raise ProjectError(
+                "선택할 수 있는 모델이 없습니다. 권한을 확인하거나 모델 ID를 입력하세요."
+            )
+        return list(dict.fromkeys(names))[:1000]
 
     def _select_local(self) -> None:
-        def available(path: str) -> list[str]:
-            models = self._request(path).get("models")
-            if not isinstance(models, list):
-                raise ProjectError("Ollama 모델 목록을 읽을 수 없습니다.")
-            return [
-                m["name"]
-                for m in models
-                if isinstance(m, dict)
-                and valid_model(m.get("name"))
-                and not (m.get("remote_host") or m.get("remote_model"))
-                and not re.search(r"[:_-]cloud(?:$|[-:])", m["name"], re.I)
-            ]
-
-        names = available("/api/tags")
+        names = self._local_names("/api/tags")
         if not names:
             raise ProjectError("Ollama에 설치된 로컬 모델이 없습니다. ollama list로 확인하세요.")
         if not self.model:
             if len(names) > 1:
-                active = [name for name in available("/api/ps") if name in names]
+                active = [name for name in self._local_names("/api/ps") if name in names]
                 if len(active) != 1:
                     raise ProjectError(
                         f"--model로 사용할 로컬 모델을 지정하세요. {', '.join(names[:8])}"

@@ -63,6 +63,7 @@ def snapshot(root: Path, *, include_docs: bool = False, demo: bool = False) -> d
 
 def html_report(data: dict) -> str:
     """Embed JSON as inert data. Escape HTML delimiters even in attribute-like inputs."""
+    data = {key: value for key, value in data.items() if key not in ("ai", "edit_key")}
     payload = (
         as_json(data, compact=True)
         .replace("&", r"\u0026")
@@ -83,6 +84,7 @@ def html_report(data: dict) -> str:
             '<link rel="stylesheet" href="/assets/app.css">',
             f'<style nonce="{nonce}">{resource("assets/app.css")}</style>',
         )
+        .replace('<script defer src="/assets/ai.js"></script>', "")
         .replace('<script defer src="/assets/app.js"></script>', "")
         .replace(
             "</body>",

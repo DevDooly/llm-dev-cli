@@ -2,15 +2,99 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import queue
+import re
+import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import venv
 from pathlib import Path
 
 from tests.fixture_api import TOKEN, examples, model
+
+
+def dashboard(command, workspace, target, env):
+    """Start the packaged server, exercising the bundled assets and the web-only model flow."""
+    scratch = workspace / "server-tmp"
+    scratch.mkdir()
+    process = subprocess.Popen(
+        [*command, "view", "-d", target, "--port", "0", "--stop-on-eof"],
+        env={**env, "TEMP": str(scratch), "TMP": str(scratch), "TMPDIR": str(scratch)},
+        cwd=workspace,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        encoding="utf-8",
+    )
+    ready: queue.Queue = queue.Queue()
+
+    def read_port():
+        for line in process.stdout:
+            if found := re.search(r"http://127\.0\.0\.1:(\d+)/", line):
+                ready.put(int(found[1]))
+        ready.put(None)
+
+    reader = threading.Thread(target=read_port, daemon=True)
+    reader.start()
+    try:
+        port = ready.get(timeout=30)
+        assert port, "distribution did not start the local dashboard"
+
+        def fetch(path, body=None, session=""):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                if body is None:
+                    conn.request("GET", path)
+                else:
+                    conn.request(
+                        "POST",
+                        path,
+                        json.dumps(body),
+                        {
+                            "Origin": f"http://127.0.0.1:{port}",
+                            "Content-Type": "application/json",
+                            "X-LLM-Dev": session,
+                        },
+                    )
+                resp = conn.getresponse()
+                raw = resp.read()
+                assert resp.status == 200, (path, resp.status)
+                assert TOKEN.encode() not in raw
+                return json.loads(raw) if path.startswith("/api/") else raw
+            finally:
+                conn.close()
+
+        assert b"/assets/ai.js" in fetch("/")
+        assert b"ai-form" in fetch("/assets/ai.js")
+        data = fetch("/api/snapshot")
+        assert not data["edit_key"]
+        with model() as (options, hits):
+            payload = {
+                "provider": "compatible",
+                "base_url": options[-1],
+                "key": TOKEN,
+                "job": secrets.token_hex(16),
+                "op": "models",
+            }
+            key = data["ai"]["session"]
+            assert fetch("/api/ai", payload, key)["models"] == ["internal", "alt"]
+            payload.update(op="both", job=secrets.token_hex(16), model="internal", source="file")
+            answer = fetch("/api/ai", payload, key)
+            assert answer["review"]["model"] == "internal" and not answer["saved"]
+            assert answer["evaluation"]["graded"] == 2
+            assert answer["evaluation"]["quality_failed"] == 1
+            assert hits == ["models", "internal", "internal", "internal"]
+        print("  live dashboard / web model catalog / diagnosis / grading passed", flush=True)
+    finally:
+        process.stdin.close()
+        assert process.wait(timeout=15) == 0
+        reader.join(2)
+        process.stdout.close()
 
 
 def smoke(artifact: Path):
@@ -88,6 +172,7 @@ def smoke(artifact: Path):
         assert 'id="snapshot"' in report and "llm-foundation-setup.md" in report
         assert '<script defer src="/' not in report
         assert TOKEN not in report and "검증용 피드백" not in report and '"graded":2' in report
+        dashboard(command, workspace, target, env)
         invoke("init", "jvm", "--stack", "spring", "--preset", "minimal")
         assert (workspace / "jvm" / "pom.xml").is_file()
         (workspace / target / "risk.py").write_text("eval(data)\n", encoding="utf-8")

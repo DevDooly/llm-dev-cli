@@ -145,6 +145,7 @@ llm-dev task de86fb4b36 --open
 ```sh
 llm-dev view --open
 llm-dev view --edit --port 8899
+llm-dev view --open --ca-file corp-ca.pem
 llm-dev demo -o demo.html
 llm-dev report -o review.html
 llm-dev report -o review.md
@@ -153,7 +154,9 @@ llm-dev report --include-docs -o internal.html
 ```
 
 - 서버는 루프백 읽기 전용이 기본이다. `--port 0`이면 사용 가능한 포트를 배정한다. 보이는 탭에서 주기적으로 상태를 갱신한다. 서버가 평가 API를 자동 호출하지 않는다.
-- `--edit`는 루프백에서만 가능하다. 체크박스 요청에는 출처, 세션 키, 문서 버전이 필요하다. 다른 편집기에서 저장했다면 새로고침한다. Markdown 파일의 UTF-8 BOM과 기존 줄바꿈을 유지한다.
+- 편집기나 상위 프로세스에서 서버를 실행한다면 `--stop-on-eof`로 표준 입력 파이프를 닫을 때 서버를 함께 종료할 수 있다. 기본 종료 키는 Ctrl+C다.
+- 로컬의 [AI 실행 탭](ai.md#웹-대시보드에서-실행하기)에서 키와 모델을 선택해 진단과 실제 답변 평가를 실행한다. 사내 HTTPS 호환 모델의 추가 CA를 신뢰하려면 `--ca-file`에 PEM 파일을 지정한다.
+- `--edit`는 루프백에서만 가능하다. 체크박스 수정과 사용자가 선택한 AI 결과 저장을 허용한다. 체크박스 요청에는 출처, 세션 키, 문서 버전이 필요하다. 다른 편집기에서 저장했다면 새로고침한다. Markdown 파일의 UTF-8 BOM과 기존 줄바꿈을 유지한다.
 - 외부 IPv4 주소 또는 `--host 0.0.0.0`을 쓰려면 공백 없는 ASCII 문자 16개 이상의 충분히 무작위인 값을 `LLM_DEV_VIEW_TOKEN` 환경변수로 지정한다. 첫 화면에서 토큰을 입력한다. 외부 모드는 읽기 전용이며 HTTP 자체는 암호화하지 않는다. 신뢰할 수 있는 터널이나 TLS 종단을 사용한다. 일반 공유에는 오프라인 보고서가 간단하다.
 - 보고서 파일 확장자에 맞춰 HTML, MD, JSON을 선택한다. HTML 기본 경로는 현재 작업 폴더의 `llm-dev-report.html`이다. `--format md` 또는 `--json`만 지정하면 표준 출력으로 보낸다. 같은 이름의 파일은 `--force`로 교체할 수 있다.
 - 기본 보고서에는 제목, 체크리스트 문구, 파일명과 진단·평가 요약이 포함된다. `--include-docs`는 HTML과 JSON에 Markdown 본문도 포함한다. 알려진 일부 키 패턴을 가리지만 임의의 개인정보까지 제거하지는 않는다.

@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 TOKEN = "fixture-only-access"
+SERVICE_TOKEN = "fixture-service"
 
 
 def examples(project: Path):
@@ -48,8 +49,35 @@ def model():
         def log_message(self, *_args):
             pass
 
+        def do_GET(self):
+            if self.path != "/v1/models" or self.headers.get("Authorization") != "Bearer " + TOKEN:
+                self.send_error(401)
+                return
+            hits.append("models")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps(
+                    {
+                        "data": [
+                            {"id": name} for name in ["internal", "alt", TOKEN, "<unsafe>", "alt"]
+                        ]
+                    }
+                ).encode()
+            )
+
         def do_POST(self):
             data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/ask":
+                if self.headers.get("X-API-Key") != SERVICE_TOKEN or set(data) != {"question"}:
+                    self.send_error(403)
+                    return
+                hits.append("service")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"answer": "최대 5권입니다."}).encode())
+                return
             if (
                 self.path != "/v1/chat/completions"
                 or self.headers.get("Authorization") != "Bearer " + TOKEN

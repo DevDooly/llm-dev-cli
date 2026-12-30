@@ -9,6 +9,8 @@ const routes = {
 };
 const states = {pass: "통과", warning: "경고", error: "오류", skip: "제외"};
 const paths = {
+  spark: "M10 3l2.4 6.6L19 12l-6.6 2.4L10 21l-2.4-6.6L1 12l6.6-2.4L10 3ZM19 2v6m-3-3h6m-2 11v5m-2.5-2.5h5",
+  play: "M6 4v16l14-8L6 4Z",
   grid: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   pulse: "M2 12h5l3-9 4 18 3-9h5",
   list: "m3 6 1.5 1.5L8 4m-5 9 1.5 1.5L8 11m-5 9 1.5 1.5L8 18M11 6h10m-10 7h10m-10 7h10",
@@ -83,6 +85,8 @@ function notify(text) {
 }
 function navigation() {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  if (!offline && data?.ai) routes.ai = ["AI 실행", "spark"];
+  else delete routes.ai;
   const {page} = current();
   $("tabs").innerHTML = Object.entries(routes).map(([key, [label, glyph]]) =>
     `<a href="#${key}" ${page === key ? 'aria-current="page"' : ""}>${icon(glyph, 17)}${label}</a>`
@@ -244,9 +248,8 @@ function chips(group, options, active) {
     `<button data-filter="${group}" data-value="${esc(key)}" aria-pressed="${key === active}">${esc(label)}</button>`
   ).join("")}</div>`;
 }
-function reviewPanel() {
-  const r = data.review;
-  if (data.review_error) return `<p class="hint">${esc(data.review_error)}</p>`;
+function reviewPanel(r = data.review, error = data.review_error) {
+  if (error) return `<p class="hint">${esc(error)}</p>`;
   if (!r) return "";
   return `<aside class="model-review"><div class="model-caption"><strong>AI 점검 제안</strong>
     <span>${esc(r.model)} · ${esc(new Date(r.at).toLocaleString("ko-KR"))}</span></div>
@@ -274,7 +277,8 @@ function diagnostics() {
       <span class="muted">${d.files}개 파일 · ${d.fail_on === "warning" ? "경고부터" : "오류부터"} 실패 처리</span></div>
     ${reviewPanel()}
     <div class="filter-bar">${chips("rule",options,ruleFilter)}
-      <button class="secondary" data-copy="llm-dev doctor --verbose">${icon("copy",15)} 명령 복사</button>
+      ${data.ai ? `<a class="secondary run-ai" href="#ai?mode=review">${icon("spark",16)}AI 프로젝트 진단</a>` :
+        `<button class="secondary" data-copy="llm-dev doctor --verbose">${icon("copy",15)} 명령 복사</button>`}
     </div>${rows || empty("조건에 맞는 항목이 없습니다","다른 상태를 선택해 보세요.")}
     <p class="foot-note">코드를 실행하지 않고 찾은 정적 근거입니다. 통과한 항목도 실제 요청으로 확인하세요.${d.skipped_links ? ` 링크 ${d.skipped_links}개를 제외했습니다.` : ""}</p>
   </section>`;
@@ -330,7 +334,8 @@ function scoreCells(e, row) {
 }
 function evaluationPage() {
   const e = data.evaluation;
-  if (!e) return `<section class="panel full">${noEvaluation()}</section>`;
+  const run = data.ai ? `<a class="secondary run-ai" href="#ai?mode=judge">${icon("spark",16)}AI 답변 평가</a>` : "";
+  if (!e) return `<section class="panel full">${run}${noEvaluation()}</section>`;
   const selected = current().params.get("case");
   const source = e.source === "sample" ?
     "내장 예시 파일을 비교한 결과입니다. 실제 서비스에 요청하려면 로컬 API 평가를 실행하세요." :
@@ -342,7 +347,7 @@ function evaluationPage() {
     ["답변 비용", e.cost_usd === null ? "—" : "$" + e.cost_usd],
   ];
   return `<section class="panel full"><div class="panel-title"><h2>회귀 테스트 ${sampleTag(e)}</h2>
-      <span class="muted">통과 기준 ${e.min_pass}% ${tag(e.ok ? "pass" : "error", e.ok ? "통과" : "미달")}</span>
+      <div class="interact"><span class="muted">통과 기준 ${e.min_pass}% ${tag(e.ok ? "pass" : "error", e.ok ? "통과" : "미달")}</span>${run}</div>
     </div>
     <div class="metrics">${metrics.map(([label,value]) => `<div><span>${label}</span><b>${esc(value)}</b></div>`).join("")}</div>
     ${qualityPanel(e)}
@@ -478,11 +483,13 @@ function render(scroll = false) {
   if (!data) return;
   const {page,params} = current();
   document.title = `${data.project.name} · ${routes[page][0]} · llm-dev`;
-  const body = {overview,checks:diagnostics,tasks:tasksPage,evaluation:evaluationPage,docs:docsPage}[page]();
+  const body = page === "ai" ? webAI.body() :
+    {overview,checks:diagnostics,tasks:tasksPage,evaluation:evaluationPage,docs:docsPage}[page]();
   const warnings = data.checklist.notices.map(n=>`<div class="info-line">${icon("warning",16)}${esc(n)}</div>`).join("");
   main.innerHTML = heading() + warnings + body;
+  if (page === "ai") webAI.mount(params.get("mode"));
   $("footer").innerHTML = `<span>llm-dev <code>v${esc(data.version)}</code></span>
-    <span>${offline ? "오프라인 보고서" : data.project.demo ? "임시 프로젝트 · 종료 시 초기화" : data.edit_key ? "로컬 · 체크리스트 수정 가능" : "읽기 전용"}</span>`;
+    <span>${offline ? "오프라인 보고서" : data.project.demo ? "임시 프로젝트 · 종료 시 초기화" : data.edit_key ? "로컬 · 체크리스트 수정과 AI 결과 저장 가능" : data.ai ? "로컬 · 프로젝트 파일 읽기 전용" : "읽기 전용"}</span>`;
   if (scroll) window.scrollTo({top:0,behavior:"instant"});
   if (page === "docs") renderDocument(scroll);
   if (scroll && page === "checks" && params.has("rule")) {
@@ -550,6 +557,7 @@ function exportOptions() {
 function download() {
   const report = {...data};
   delete report.edit_key;
+  delete report.ai;
   delete report.documents;
   const file = new Blob([JSON.stringify(report,null,2)],{type:"application/json"});
   const a = document.createElement("a");
@@ -588,7 +596,7 @@ function searchResults(keyword) {
 async function request(url, options = {}) {
   const headers = {...options.headers};
   if (token) headers.Authorization = "Bearer "+token;
-  const response = await fetch(url,{...options,headers,cache:"no-store"});
+  const response = await fetch(url,{...options,headers,cache:"no-store",redirect:"error",mode:"same-origin"});
   if (response.status === 401) {
     token = "";
     showDialog("읽기 전용 접속",`
@@ -614,16 +622,18 @@ async function refresh(manual = false) {
     const next = await request("/api/snapshot");
     const first = !data;
     const changed = first || fingerprint(data) !== fingerprint(next);
+    const keepForm = $("ai-form") && next.ai && next.ai.session === data?.ai?.session;
     data = next;
     lastUpdate = Date.now();
     failures = 0;
     document.body.classList.remove("disconnected");
     if (first) route();
-    else if (changed || manual) {
+    else if ((changed || manual) && !keepForm) {
       const open = Array.from(document.querySelectorAll(".rule[open]"), el=>el.id);
       render();
       for (const id of open) if ($(id)) $(id).open = true;
     } else {
+      if (keepForm) webAI.update();
       const currentTime = main.querySelector(".updated");
       if (currentTime) {
         const replacement = document.createElement("div");

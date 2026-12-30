@@ -151,7 +151,15 @@ def build_parser() -> argparse.ArgumentParser:
         default="127.0.0.1",
         help="기본값 127.0.0.1, 외부 바인딩에는 LLM_DEV_VIEW_TOKEN 필요",
     )
-    view.add_argument("--edit", action="store_true", help="로컬에서만 작업 체크박스 수정 허용")
+    view.add_argument(
+        "--edit", action="store_true", help="로컬에서 체크박스 수정과 AI 결과 저장 허용"
+    )
+    view.add_argument("--ca-file", help="사내 HTTPS 호환 모델 서버의 추가 CA 인증서 (PEM)")
+    view.add_argument(
+        "--stop-on-eof",
+        action="store_true",
+        help="표준 입력이 닫히면 서버 종료 (편집기나 상위 프로세스에서 실행할 때)",
+    )
 
     report = commands.add_parser("report", help="오프라인 HTML, JSON 또는 Markdown 보고서 만들기")
     _directory(report)
@@ -263,7 +271,15 @@ def execute(args: argparse.Namespace) -> int:
     elif command == "view":
         from .server import serve
 
-        serve(root, host=args.host, port=args.port, edit=args.edit, auto_open=args.open)
+        serve(
+            root,
+            host=args.host,
+            port=args.port,
+            edit=args.edit,
+            auto_open=args.open,
+            ca_file=args.ca_file,
+            stop_on_eof=args.stop_on_eof,
+        )
         return 0
     else:
         raise ProjectError("지원하지 않는 명령입니다.")

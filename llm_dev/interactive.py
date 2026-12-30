@@ -281,7 +281,10 @@ def menu(parser, execute) -> int:
             if action == "view":
                 argv += ["--port", number("포트", "8899"), "--open"]
                 if (
-                    choose("작업 수정", [("no", "읽기 전용"), ("yes", "체크박스 수정 허용")])
+                    choose(
+                        "프로젝트 파일 변경",
+                        [("no", "읽기 전용"), ("yes", "체크박스 수정과 AI 결과 저장 허용")],
+                    )
                     == "yes"
                 ):
                     argv.append("--edit")

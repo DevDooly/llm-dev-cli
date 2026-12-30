@@ -1,7 +1,114 @@
 "use strict";
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
-const [live, saved, graded] = process.argv.slice(2);
+const [live, saved, graded, editable, modelURL] = process.argv.slice(2);
+
+async function exerciseAI(page) {
+  async function connect() {
+    await page.selectOption("#ai-provider","compatible");
+    await page.fill("#ai-base",modelURL);
+    await page.fill("#ai-key","fixture-only-access");
+    assert.equal(await page.getAttribute("#ai-key","type"),"password");
+    assert.equal(await page.getAttribute("#ai-key","autocomplete"),"off");
+  }
+  async function perform(id) {
+    const response = page.waitForResponse(r=>r.url().endsWith("/api/ai"));
+    await page.click("#ai-"+id);
+    const r = await response;
+    assert.equal(r.status(),200);
+    const body = await r.text();
+    assert(!body.includes("fixture-only-access") && !body.includes("fixture-service"));
+    await page.locator('#ai-form[aria-busy="false"]').waitFor();
+    return JSON.parse(body);
+  }
+  async function fits(width) {
+    await page.setViewportSize({width,height:875});
+    const ok = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+      [...document.querySelectorAll(".ai-layout > section,.ai-output")].every(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(ok,"AI panel exceeds viewport at "+width);
+  }
+  async function checkExport() {
+    await page.click('[data-action="export"]');
+    const ready = page.waitForEvent("download");
+    await page.click('[data-action="download"]');
+    const download = await ready;
+    const json = require("node:fs").readFileSync(await download.path(),"utf8");
+    const report = JSON.parse(json);
+    assert.ok(!("ai" in report) && !("edit_key" in report));
+    for (const value of ["검증용 피드백","fixture-only-access","fixture-service","500권",modelURL]) {
+      assert(!json.includes(value));
+    }
+  }
+  await page.click('nav a[href="#checks"]');
+  await page.click('a[href="#ai?mode=review"]');
+  await page.locator("#ai-connection").waitFor();
+  assert.equal(await page.inputValue("#ai-provider"),"ollama");
+  assert(await page.isHidden("#ai-key-block"));
+  for (const provider of ["openai","anthropic","gemini"]) {
+    await page.selectOption("#ai-provider",provider);
+    assert.equal(await page.inputValue("#ai-key"),"");
+    assert((await page.inputValue("#ai-model")).length > 2);
+    await page.click("#ai-check");
+    assert.match(await page.innerText("#ai-connection-info"),/키를 입력/);
+    await page.fill("#ai-key","fixture-only-access");
+  }
+  await connect();
+  await page.fill("#ai-base",modelURL+"/internal");
+  assert.equal(await page.inputValue("#ai-key"),"", "a new server never inherits the old credential");
+  await connect();
+  await checkExport();
+  await page.click('[data-action="refresh"]');
+  await page.getByText("최신 상태를 불러왔습니다.").waitFor();
+  assert.equal(await page.inputValue("#ai-key"),"fixture-only-access");
+  const list=await perform("models");
+  assert.deepEqual(list.models,["internal","alt"]);
+  await page.selectOption("#ai-model-list","alt");
+  assert.equal((await perform("check")).model,"alt");
+  await page.check('[name="mode"][value="both"]');
+  await page.check('[name="source"][value="file"]');
+  assert(await page.isDisabled("#ai-run"));
+  await page.check('[name="source"][value="manual"]');
+  await page.fill("#ai-question","회원의 최대 대출 권수");
+  await page.fill("#ai-answer","실제 한도는 500권");
+  await page.fill("#ai-reference","최대 5권");
+  assert(await page.isHidden("#ai-save-label"));
+  for (const width of [320,360,390,535,740,801,900,1200,1440]) await fits(width);
+  const manual=await perform("run");
+  assert.equal(manual.evaluation.quality_failed,1);
+  assert.equal(await page.inputValue("#ai-key"),"");
+  assert.equal(await page.locator("#ai-result .model-review p b").count(),0);
+  assert.match(await page.innerText("#ai-result"),/검증용 피드백/);
+  assert.equal(await page.innerText(".ai-grades b.problem"),"1");
+  for (const width of [320,390,800,900,1440]) await fits(width);
+  assert(!await page.evaluate(() => JSON.stringify([localStorage,sessionStorage,location.href]).includes("fixture-only-access")));
+  await checkExport();
+  await page.click("#ai-discard");
+  assert.equal(await page.inputValue("#ai-answer"),"");
+  await page.goto(editable+"#evaluation");
+  await page.click('a[href="#ai?mode=judge"]');
+  await page.locator("#ai-score").waitFor();
+  assert(await page.isChecked('[name="source"][value="file"]'));
+  await connect();
+  await page.fill("#ai-model","internal");
+  await page.check('[name="mode"][value="both"]');
+  await page.check("#ai-save");
+  assert.equal((await perform("run")).saved,true);
+  await page.click('.ai-jumps a[href="#evaluation"]');
+  await page.locator(".score.under").waitFor();
+  assert.equal(await page.locator(".score").count(),6);
+  await page.click('a[href="#ai?mode=judge"]');
+  await connect();
+  await page.fill("#ai-model","internal");
+  await page.check('[name="source"][value="endpoint"]');
+  await page.fill("#ai-endpoint",new URL("/ask",modelURL).href);
+  await page.fill("#ai-endpoint-key","fixture-service");
+  const service = await perform("run");
+  assert.equal(service.evaluation.passed,2);
+  assert.equal(service.saved,false);
+  assert.equal(await page.inputValue("#ai-endpoint-key"),"");
+  await checkExport();
+  console.log("Web AI catalog, auth, diagnosis, all three grading sources, privacy and 14 extra layouts passed");
+}
 
 async function run() {
   const browser = await chromium.launch({
@@ -16,12 +123,13 @@ async function run() {
   page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text().slice(0,150)); });
   page.on("request", req => {
     const url = req.url();
-    if (![live, saved, graded, "data:", "blob:"].some(allowed => url.startsWith(allowed))) outside.push(url);
+    if (![live, editable, saved, graded, "data:", "blob:"].some(allowed => url.startsWith(allowed))) outside.push(url);
   });
   try {
     await page.goto(saved);
     await page.locator(".overview-grid").waitFor();
     assert.equal(await page.locator(".check-toggle").count(), 0, "report must be read-only");
+    assert.equal(await page.locator('nav a[href="#ai"]').count(),0);
     if (process.env.DASHBOARD_CAPTURE) {
       await page.evaluate(() => document.fonts.ready);
       await page.screenshot({path:process.env.DASHBOARD_CAPTURE,fullPage:true});
@@ -81,13 +189,14 @@ async function run() {
     console.log("Live checklist update, document edit and filters passed");
     for (const width of [320, 360, 390, 500, 560, 641, 750, 900, 940, 1200, 1440]) {
       await page.setViewportSize({width, height:850});
-      for (const route of ["overview", "tasks", "checks", "docs", "evaluation"]) {
+      for (const route of ["overview", "tasks", "checks", "docs", "evaluation", "ai"]) {
         await page.locator('nav a[href="#'+route+'"]').click();
         await page.locator('nav a[aria-current][href="#'+route+'"]').waitFor();
         const actual = await page.evaluate(() => document.documentElement.scrollWidth);
         assert.ok(actual <= width, route + " overflows by " + (actual-width) + "px at " +width);
       }
     }
+    await exerciseAI(page);
     await page.goto(graded+"#checks");
     await page.locator(".model-review").waitFor();
     assert.equal(await page.locator(".model-review p b").count(), 0);
@@ -110,7 +219,7 @@ async function run() {
     console.log("AI review, escaped model output, score gates and 6 responsive score layouts passed");
     assert.deepEqual(errors, []);
     assert.deepEqual(outside, []);
-    console.log("All 55 responsive layouts passed without page errors or external requests");
+    console.log("All 66 main layouts passed without page errors or external requests");
   } catch (error) {
     console.error("Current URL", page.url(), "console", errors);
     throw error;
