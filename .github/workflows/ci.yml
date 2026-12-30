@@ -64,7 +64,8 @@ jobs:
       - run: python -m tests.starters all
 
   browser:
-    runs-on: ubuntu-latest
+    # Keep Chromium on an image supported by the pinned Playwright version.
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
