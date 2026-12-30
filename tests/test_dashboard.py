@@ -41,6 +41,13 @@ def request(server, path="/api/snapshot", *, verb="GET", headers=None, body=None
 
 
 class DashboardTests(ProjectTest):
+    def test_local_startup_does_not_require_reverse_dns(self):
+        with patch("socket.getfqdn", side_effect=AssertionError("unexpected DNS lookup")):
+            with running(self.root) as server:
+                self.assertEqual(server.server_name, "127.0.0.1")
+                self.assertGreater(server.server_port, 0)
+                self.assertEqual(request(server)[0], 200)
+
     def test_read_only_dashboard_and_assets(self):
         self.result("init", "--preset", "minimal")
         with running(self.root) as server:

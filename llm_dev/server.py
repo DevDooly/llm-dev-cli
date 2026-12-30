@@ -11,6 +11,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
 from .dashboard import snapshot
@@ -77,6 +78,14 @@ class Dashboard(ThreadingHTTPServer):
         self.hosts = {f"{host}:{self.server_port}"}
         if address.is_loopback:
             self.hosts.add(f"localhost:{self.server_port}")
+
+    def server_bind(self) -> None:
+        # HTTPServer normally reverse-resolves the bind address. This can block even
+        # on loopback when DNS is offline. All supported bind addresses are numeric.
+        TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        assert isinstance(host, str)
+        self.server_name, self.server_port = host, port
 
     def report(self):
         with self.lock:

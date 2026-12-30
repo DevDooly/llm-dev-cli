@@ -67,7 +67,7 @@ python -m pip install -U pip setuptools wheel build pyinstaller
 python tools/package.py --dist --native
 ```
 
-`dist/`에 zipapp, wheel, 소스 배포판, 현재 플랫폼용 PyInstaller 실행 파일과 SHA256SUMS가 생성된다. 실행 파일은 빌드한 운영체제·아키텍처에서 사용한다. 스크립트는 코드 서명과 게시를 수행하지 않는다. Python 패키지와 실행 파일은 별도로 확인한다.
+`dist/`에 zipapp, wheel, 소스 배포판, 현재 플랫폼용 PyInstaller 실행 파일과 SHA256SUMS가 생성된다. 실행 파일은 빌드한 운영체제·아키텍처에서 사용한다. 스크립트는 코드 서명과 게시를 수행하지 않는다. 표준 CPython의 별도 가상환경에서 빌드하고 Python 패키지와 실행 파일을 각각 확인한다. 배포 검사에서는 운영체제에서 신뢰하는 공개 인증서가 있으면 그중 하나로 추가 CA 로딩과 TLS 초기화도 검사한다.
 
 ```powershell
 $wheel = (Get-ChildItem dist -Filter '*.whl').FullName

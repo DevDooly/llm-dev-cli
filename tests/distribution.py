@@ -8,6 +8,7 @@ import os
 import queue
 import re
 import secrets
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -22,8 +23,16 @@ def dashboard(command, workspace, target, env):
     """Start the packaged server, exercising the bundled assets and the web-only model flow."""
     scratch = workspace / "server-tmp"
     scratch.mkdir()
+    args = [*command, "view", "-d", target, "--port", "0", "--stop-on-eof"]
+    # Exercise the packaged TLS runtime without contacting a real model. Reuse a
+    # public certificate already trusted by this test machine, never a private key.
+    roots = ssl.create_default_context().get_ca_certs(binary_form=True)
+    if roots:
+        ca = scratch / "authority.pem"
+        ca.write_text(ssl.DER_cert_to_PEM_cert(roots[0]), encoding="ascii")
+        args.extend(["--ca-file", str(ca)])
     process = subprocess.Popen(
-        [*command, "view", "-d", target, "--port", "0", "--stop-on-eof"],
+        args,
         env={**env, "TEMP": str(scratch), "TMP": str(scratch), "TMPDIR": str(scratch)},
         cwd=workspace,
         stdin=subprocess.PIPE,
@@ -43,7 +52,7 @@ def dashboard(command, workspace, target, env):
     reader.start()
     try:
         port = ready.get(timeout=30)
-        assert port, "distribution did not start the local dashboard"
+        assert port, "dashboard failed to start, check the packaged TLS runtime and CA support"
 
         def fetch(path, body=None, session=""):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)

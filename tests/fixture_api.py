@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import threading
 from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from socketserver import TCPServer
 
 TOKEN = "fixture-only-access"
 SERVICE_TOKEN = "fixture-service"
@@ -110,7 +111,7 @@ def model():
                 json.dumps({"choices": [{"message": {"content": json.dumps(result)}}]}).encode()
             )
 
-    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with TCPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(
             target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
         )
@@ -123,7 +124,7 @@ def model():
                     "--model",
                     "internal",
                     "--base-url",
-                    f"http://127.0.0.1:{server.server_port}/v1",
+                    f"http://127.0.0.1:{server.server_address[1]}/v1",
                 ],
                 hits,
             )
