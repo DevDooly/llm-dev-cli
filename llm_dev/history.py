@@ -229,10 +229,14 @@ def _get(con: sqlite3.Connection, uid: str, key: str) -> dict:
 
 def _rule_change(before: dict, after: dict) -> str:
     a, b = before["state"], after["state"]
+    if a == "skip" and b in ("error", "warning"):
+        return "new"
     if a != b and "skip" in (a, b):
         return "scope"
     if a == b:
-        return "changed" if before["count"] != after["count"] else "same"
+        if before["count"] == after["count"]:
+            return "same"
+        return "better" if before["count"] > after["count"] else "worse"
     if b == "pass":
         return "resolved"
     if a == "pass":

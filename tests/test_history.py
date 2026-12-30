@@ -280,6 +280,21 @@ class HistoryTests(ProjectTest):
         with closing(sqlite3.connect(self.db)) as con:
             self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], 1)
 
+    def test_diagnosis_tracks_issue_counts_and_newly_applicable_rules(self):
+        def capture():
+            return library.record(self.root, self.root.name, diagnose(self.root))["diagnosis"]
+
+        first = capture()
+        self.write(".env", "EXAMPLE=demo")
+        self.write("one.py", "eval(data)")
+        second = capture()
+        self.assertEqual(self.compare(second, first)["changes"]["SEC002"], "new")
+        self.assertEqual(self.compare(first, second)["changes"]["SEC002"], "scope")
+        self.write("two.py", "eval(data)")
+        third = capture()
+        self.assertEqual(self.compare(third, second)["changes"]["RUN001"], "worse")
+        self.assertEqual(self.compare(second, third)["changes"]["RUN001"], "better")
+
     def test_scope_changes_and_gate_are_explained(self):
         old = library.record(self.root, "first", diagnose(self.root))["diagnosis"]
         new = library.record(

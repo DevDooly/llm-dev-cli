@@ -285,7 +285,7 @@ async function chooseProject(button, id = "") {
   const status = $("choice-status");
   const message = id ? "선택한 프로젝트를 다시 진단하고 있습니다." : "폴더 선택 창에서 폴더를 고르면 진단을 시작합니다.";
   if (status) status.textContent = message;
-  else if (!id) notify("폴더를 변경하면 입력한 키와 저장하지 않은 AI 결과가 초기화됩니다.");
+  else if (!id) notify("폴더를 바꾸면 입력란이 비워집니다. 저장된 이력은 각 프로젝트에서 다시 볼 수 있습니다.");
   try {
     const result = await (id ? projectAction("open",{id}) : projectAction("select"));
     if (result.changed) return reopenProject();
@@ -306,7 +306,7 @@ async function chooseProject(button, id = "") {
 function confirmQuit() {
   if (webAI.busy() || switching || saving) return notify("진행 중인 작업을 마친 뒤 종료하세요.");
   showDialog("대시보드를 종료할까요?", `
-    <p class="explain">로컬 서버가 종료되고 저장하지 않은 키와 실행 결과가 사라집니다.</p>
+    <p class="explain">로컬 서버를 종료하고 저장하지 않은 키, 직접 입력한 질문과 답변, 채점 사유를 지웁니다. 저장된 연결과 진단·평가 이력은 이 컴퓨터에 남습니다.</p>
     <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
       <button class="primary" data-action="shutdown">${icon("power",16)}종료하기</button></div>`);
 }
