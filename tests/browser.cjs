@@ -1,7 +1,7 @@
 "use strict";
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
-const [live, saved, graded, editable, modelURL, launcher] = process.argv.slice(2);
+const [live, saved, graded, editable, modelURL, launcher, restarted] = process.argv.slice(2);
 
 async function exerciseLauncher(page) {
   const choose = page.locator('[data-action="choose"]');
@@ -63,6 +63,14 @@ async function exerciseLauncher(page) {
   await page.fill("#ai-key","fixture-only-access");
   await pick(false);
   assert.equal(await page.inputValue("#ai-key"),"fixture-only-access");
+  await page.click(".ai-advanced summary");
+  await page.fill("#ai-timeout","42");
+  await page.click("#ai-store-profile");
+  await page.locator("#ai-saved-key").waitFor();
+  assert.equal(await page.inputValue("#ai-key"),"");
+  assert.equal(await page.isChecked("#ai-use-key"),true);
+  assert.equal(await page.isVisible("#ai-key-entry"),false);
+  await page.locator('#ai-form[aria-busy="false"]').waitFor();
   await pick(true);
   await page.locator(".overview-grid").waitFor();
   assert.equal(await page.innerText("h1"),"saebom-library");
@@ -70,6 +78,15 @@ async function exerciseLauncher(page) {
   assert.equal(await page.inputValue("#ai-provider"),"ollama");
   assert.equal(await page.inputValue("#ai-key"),"");
   assert.equal(await page.innerText("#ai-result"),"");
+  await page.fill("#ai-model","gemma:4b");
+  await page.click("#ai-store-profile");
+  await page.locator("#ai-profile").waitFor();
+  await page.locator('#ai-form[aria-busy="false"]').waitFor();
+  await page.click('[data-action="recent"]');
+  await page.locator("dialog .recent-list").waitFor();
+  assert.equal(await page.locator("dialog .recent-saved").count(),2);
+  assert.match(await page.innerText("dialog .recent-current"),/현재/);
+  await page.keyboard.press("Escape");
   await page.click('nav a[href="#docs"]');
   await page.locator('#doc-body h2').waitFor();
   assert.doesNotMatch(await page.innerText("#doc-body"),/First project/);
@@ -80,6 +97,73 @@ async function exerciseLauncher(page) {
   await page.getByText("대시보드를 종료했습니다").waitFor();
   assert.equal(await page.locator('nav a,[data-action="choose"],[data-action="quit"]').count(),0);
   console.log("Launcher, cancellation, project-specific AI, folder switch, shutdown and "+sizes.length*2+" layouts passed");
+  await page.goto(restarted);
+  await page.locator(".recent-card").waitFor();
+  const recent = page.locator(".recent-card .recent-open");
+  assert.match(await recent.first().innerText(),/saebom-library/);
+  assert.match(await recent.nth(1).innerText(),/첫 프로젝트/);
+  assert.match(await recent.nth(1).innerText(),/오류 1/);
+  await layouts();
+  await recent.nth(1).click();
+  await page.locator(".overview-grid").waitFor();
+  await page.click('nav a[href="#ai"]');
+  await page.locator("#ai-saved-key").waitFor();
+  assert.equal(await page.inputValue("#ai-provider"),"compatible");
+  assert.equal(await page.inputValue("#ai-base"),modelURL);
+  assert.equal(await page.inputValue("#ai-model"),"internal");
+  assert.equal(await page.inputValue("#ai-timeout"),"42");
+  assert.equal(await page.inputValue("#ai-key"),"");
+  assert.equal(await page.isChecked("#ai-use-key"),true);
+  assert(!JSON.stringify(await page.context().storageState()).includes("fixture-only-access"));
+  assert(!(await page.content()).includes("fixture-only-access"));
+  await page.fill("#ai-base","https://other.invalid/v1");
+  assert(await page.isHidden("#ai-saved-key"));
+  assert(await page.isVisible("#ai-key-entry"));
+  await page.click("#ai-restore-profile");
+  await page.selectOption("#ai-auth","x-api-key");
+  assert(await page.isHidden("#ai-saved-key"));
+  await page.click("#ai-restore-profile");
+  for (const width of sizes) {
+    await page.setViewportSize({width,height:820});
+    const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+      [...document.querySelectorAll(".ai-connect,.ai-profile,.connect-actions")].every(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(fits, "Profile layout at " + width);
+  }
+  for (const id of ["models","run"]) {
+    if (id === "run") {
+      await page.check('[name="mode"][value="both"]');
+      await page.check('[name="source"][value="file"]');
+    }
+    const response = page.waitForResponse(r=>r.url().endsWith("/api/ai"));
+    await page.click("#ai-"+id);
+    const r = await response;
+    assert.equal(r.status(),200);
+    const submitted = r.request().postDataJSON();
+    assert(!("key" in submitted) && submitted.saved_key);
+    assert(!(await r.text()).includes("fixture-only-access"));
+    await page.locator('#ai-form[aria-busy="false"]').waitFor();
+  }
+  assert.match(await page.innerText("#ai-result"),/검증용 피드백/);
+  await page.click("#ai-delete-profile");
+  await page.click("#ai-confirm-profile");
+  await page.locator('#ai-form[aria-busy="false"]').waitFor();
+  assert(await page.isHidden("#ai-profile"));
+  await page.click('[data-action="recent"]');
+  await page.locator("dialog .recent-open").filter({hasText:"saebom-library"}).filter({hasText:"demo"}).click();
+  await page.locator(".overview-grid").waitFor();
+  await page.click('nav a[href="#ai"]');
+  assert.equal(await page.inputValue("#ai-model"),"gemma:4b");
+  await page.click('[data-action="recent"]');
+  await page.locator("dialog .recent-remove").first().click();
+  await page.click("#forget-project");
+  await page.locator("dialog").waitFor({state:"hidden"});
+  assert.equal(await page.inputValue("#ai-model"),"");
+  await page.reload();
+  await page.locator("#ai-form").waitFor();
+  assert(await page.isHidden("#ai-profile"));
+  await page.click('[data-action="recent"]');
+  assert.equal(await page.locator("dialog .recent-current").count(),0);
+  console.log("Recent projects, fresh server, saved-key diagnosis, grading, isolation, deletion and 44 extra layouts passed");
 }
 
 async function exerciseAI(page) {
@@ -202,7 +286,7 @@ async function run() {
   page.on("console", msg => { if (msg.type() === "error") errors.push(msg.text().slice(0,150)); });
   page.on("request", req => {
     const url = req.url();
-    if (![live, editable, saved, graded, launcher, "data:", "blob:"].some(allowed => url.startsWith(allowed))) outside.push(url);
+    if (![live, editable, saved, graded, launcher, restarted, "data:", "blob:"].some(allowed => url.startsWith(allowed))) outside.push(url);
   });
   try {
     await page.goto(saved);

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from . import __version__, ai_cli, terminal
+from . import __version__, ai_cli, library, terminal
 from .doctor import diagnose, sarif
 from .evaluation import CASES, evaluate
 from .files import Conflict, ProjectError, as_json, project_root
@@ -248,6 +248,7 @@ def execute(args: argparse.Namespace) -> int:
         data = diagnose(
             root, fail_on=args.fail_on or fail_on, ignore=current.ignore if current else ()
         )
+        library.record(root, name, data)
         code = int(not data["ok"])
         if output == "sarif":
             print(as_json(sarif(data)))

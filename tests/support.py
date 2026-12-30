@@ -1,9 +1,11 @@
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from llm_dev.cli import main
 
@@ -13,6 +15,9 @@ class ProjectTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name).resolve()
+        state = patch.dict(os.environ, {"LLM_DEV_STATE_DIR": str(self.base / "user-state")})
+        state.start()
+        self.addCleanup(state.stop)
         self.root = self.base / "샘플 프로젝트"
         self.root.mkdir()
 

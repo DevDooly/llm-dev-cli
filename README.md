@@ -8,20 +8,20 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ## 설치 없이 시작하기
 
-| 환경 | v1.2.0 다운로드 | 실행 방법 |
+| 환경 | v1.3.0 다운로드 | 실행 방법 |
 | --- | --- | --- |
-| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.2.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
-| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.2.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
-| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.2.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
+| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.3.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
+| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.3.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
+| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.3.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
 
 1. 기본 브라우저가 열리면 **프로젝트 폴더 선택**을 누릅니다. 실행 파일을 프로젝트 안으로 옮길 필요가 없습니다.
 2. 운영체제의 폴더 선택 창에서 프로젝트 최상위 폴더를 엽니다. **개요**에 코드 진단과 체크리스트가 표시됩니다. 정적 진단은 초기화나 API 키 없이 실행됩니다.
 3. **진단**에서 문제 위치를 확인하거나 **AI 실행**에서 모델을 연결해 개선 제안과 답변 품질 점수를 확인하세요.
-4. 다른 프로젝트를 열려면 이름 옆의 **폴더 변경**을 누릅니다. 종료하려면 오른쪽 위 전원 버튼을 누릅니다.
+4. 다음부터는 시작 화면의 **최근 진단한 프로젝트**나 이름 옆의 **최근 프로젝트**에서 선택하면 다시 진단합니다. 다른 폴더는 **폴더 변경**으로 엽니다.
 
-![대시보드의 프로젝트 폴더 선택 화면](docs/images/project-picker.png)
+![프로젝트 폴더 선택과 최근 진단 시각, 오류와 경고 수, AI 설정 저장 여부](docs/images/project-picker.png)
 
-더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 선택을 취소하면 기존 화면을 유지합니다. 다른 폴더를 열면 입력한 키와 저장하지 않은 결과가 초기화됩니다. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.2.0)를 확인하세요.
+더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 최근 기록과 저장한 연결은 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.3.0)를 확인하세요.
 
 ## 먼저 체험하기
 
@@ -71,8 +71,9 @@ llm-dev view --edit --open
 
 1. 제공자를 고르고 필요한 경우 API 키를 입력합니다. **목록 불러오기**로 모델을 선택하거나 모델 ID를 직접 입력합니다.
 2. **연결 확인**으로 짧은 응답 생성을 시험할 수 있습니다. 유료 모델은 비용이 발생할 수 있습니다.
-3. **프로젝트 진단**, **답변 평가**, **둘 다 실행** 중 하나를 고릅니다. 질문과 실제 답변을 붙여 넣거나 프로젝트의 응답 파일 또는 로컬 API를 평가할 수 있습니다.
-4. 보낼 정보와 요청 건수를 확인하고 실행합니다. 진단 제안과 정확성·관련성·안전성 점수, 사례별 판정 사유가 화면에 표시됩니다.
+3. 다음에도 쓰려면 **키와 설정 저장**을 누릅니다. 키는 Windows 자격 증명 관리자 또는 macOS 키체인에 보관합니다. Ollama처럼 키가 필요 없는 모델은 **연결 설정 저장**을 누르세요. 다음에 같은 폴더를 열면 해당 설정이 자동으로 선택됩니다.
+4. **프로젝트 진단**, **답변 평가**, **둘 다 실행** 중 하나를 고릅니다. 질문과 실제 답변을 붙여 넣거나 프로젝트의 응답 파일 또는 로컬 API를 평가할 수 있습니다.
+5. 보낼 정보와 요청 건수를 확인하고 실행합니다. 진단 제안과 정확성·관련성·안전성 점수, 사례별 판정 사유가 화면에 표시됩니다.
 
 ![로컬 대시보드에서 API 키와 모델을 선택하고 프로젝트 진단과 응답 파일 평가를 함께 실행하는 화면](docs/images/dashboard-ai.png)
 

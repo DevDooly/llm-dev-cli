@@ -14,7 +14,7 @@ from pathlib import Path
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import __version__
+from . import __version__, library
 from .dashboard import snapshot
 from .desktop import choose_folder, open_dashboard
 from .files import Conflict, ProjectError, as_json, decode, parse_object, project_root, resource
@@ -30,6 +30,9 @@ ASSETS = {
 }
 AI_PATHS = ("/api/ai", "/api/ai/status", "/api/ai/cancel")
 SELECT = "/api/project/select"
+OPEN = "/api/project/open"
+FORGET = "/api/project/forget"
+PROFILE = "/api/ai/profile"
 PING = "/api/project/ping"
 QUIT = "/api/project/quit"
 IDLE_SECONDS = 180
@@ -75,7 +78,7 @@ class Dashboard(ThreadingHTTPServer):
         self.workspace_key = secrets.token_urlsafe(32) if address.is_loopback and not demo else None
         self.edit = edit
         self.edit_key = secrets.token_urlsafe(32) if edit and root is not None else None
-        self.ai = WebAI(ca_file) if address.is_loopback else None
+        self.ai = WebAI(ca_file, history=not demo) if address.is_loopback else None
         self.root = root
         self.demo = demo
         self.lock = threading.Lock()
@@ -83,6 +86,8 @@ class Dashboard(ThreadingHTTPServer):
         self.stopping = False
         self.idle_until: float | None = None
         self.cached: dict | None = None
+        self.recorded = False
+        self.history_error = False
         self.expires = 0.0
         self.assets = {
             route: (resource(f"assets/{name}").encode(), mime)
@@ -120,10 +125,10 @@ class Dashboard(ThreadingHTTPServer):
     def post_key(self, path: str) -> str | None:
         if self.token or self.stopping:
             return None
-        if path == SELECT or (self.launcher and path in (PING, QUIT)):
+        if path in (SELECT, OPEN, FORGET) or (self.launcher and path in (PING, QUIT)):
             return self.workspace_key
         if self.root is not None:
-            if path in AI_PATHS and self.ai:
+            if self.ai and (path in AI_PATHS or (path == PROFILE and self.workspace_key)):
                 return self.ai.session
             if path == "/api/task":
                 return self.edit_key
@@ -150,8 +155,14 @@ class Dashboard(ThreadingHTTPServer):
             data["ai"] = capabilities(root, session, data["evaluation"])
         return data
 
-    def select_project(self) -> bool:
-        folder = choose_folder()
+    def _remember(self, root: Path, report: dict):
+        self.recorded = True
+        self.history_error = not library.record(
+            root, report["project"]["name"], report["diagnostics"]
+        )
+
+    def select_project(self, uid: str | None = None) -> bool:
+        folder = library.lookup(uid) if uid is not None else choose_folder()
         if folder is None:
             return False
         assert self.ai is not None
@@ -161,6 +172,8 @@ class Dashboard(ThreadingHTTPServer):
             if root == root.parent:
                 raise ProjectError("A volume is not a project")
             candidate = self._snapshot(root, session)
+            if uid is not None and library.identity(root) != uid:
+                raise ProjectError(library.MOVED)
         except (ProjectError, OSError, ValueError, RuntimeError):
             raise ProjectError(
                 "선택한 폴더를 진단할 수 없습니다. 드라이브나 링크가 아닌 프로젝트 폴더를 "
@@ -174,6 +187,7 @@ class Dashboard(ThreadingHTTPServer):
             self.edit_key = secrets.token_urlsafe(32) if self.edit else None
             self.workspace_key = secrets.token_urlsafe(32)
             self.cached = candidate
+            self._remember(root, candidate)
             self.expires = time.monotonic() + 0.75
         return True
 
@@ -189,12 +203,17 @@ class Dashboard(ThreadingHTTPServer):
             if self.token:
                 report.pop("ai", None)
             elif self.workspace_key:
+                if self.root and not self.recorded:
+                    self._remember(self.root, report)
                 report["workspace"] = {
+                    **library.workspace(self.root),
                     "session": self.workspace_key,
                     "launcher": self.launcher,
                     "editable": self.edit,
                     "folder": redact(self.root.name) if self.root else None,
                 }
+                if self.history_error:
+                    report["workspace"]["storage_error"] = library.UNAVAILABLE
             return report
 
 
@@ -203,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
     sys_version = ""
     timeout = 8
     server: Dashboard
+    unread_post = False
 
     def log_message(self, fmt, *args):
         # Request lines may contain project data. Never write them to the console.
@@ -232,6 +252,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def _error(self, status, reason):
         self._json(status, {"error": reason})
+        # An immediate close with a pending body can reset the connection on Windows,
+        # losing the 4xx response. Discard at most one bounded read, never parse it.
+        if self.unread_post and "Transfer-Encoding" not in self.headers:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if 0 < length <= MAX_BODY + 1:
+                    self.connection.settimeout(0.25)
+                    self.rfile.read1(length)
+            except (ValueError, OSError):
+                pass
 
     def _allowed(self, path: str) -> bool:
         host = self.headers.get("Host", "").lower()
@@ -293,6 +323,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "프로젝트 경로, 설정과 요청 형식을 확인하세요.")
 
     def do_POST(self):
+        self.unread_post = True
         if not self._allowed(self.path):
             return
         expected = self.server.post_key(self.path)
@@ -311,12 +342,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if (
-                not 1 <= length <= (MAX_BODY if self.path == "/api/ai" else 1024)
+                not 1 <= length <= (MAX_BODY if self.path in ("/api/ai", PROFILE) else 1024)
                 or len(self.headers.get_all("Content-Length", [])) != 1
                 or self.headers.get_content_type() != "application/json"
                 or "Transfer-Encoding" in self.headers
             ):
                 return self._error(400, "요청 본문 형식을 확인하세요.")
+            self.unread_post = False
             body = self.rfile.read(length)
             if len(body) != length:
                 return self._error(400, "요청 본문이 잘렸습니다.")
@@ -333,12 +365,21 @@ class Handler(BaseHTTPRequestHandler):
         except (ConnectionError, TimeoutError):
             return
         except ProjectError as exc:
-            detail = self.path in AI_PATHS or self.path == SELECT
+            detail = self.path in AI_PATHS or self.path in (SELECT, OPEN, FORGET, PROFILE)
             return self._error(400, str(exc) if detail else "요청 또는 문서를 확인하세요.")
         except (ValueError, OSError):
             return self._error(400, "요청 또는 문서를 확인하세요.")
 
     def _post(self, data: dict):
+        if self.path in (OPEN, FORGET):
+            keys = {"id"} if self.path == OPEN else {"id", "revision"}
+            if set(data) != keys or not all(isinstance(v, str) for v in data.values()):
+                return self._error(400, "최근 목록에서 프로젝트를 선택하세요.")
+            if self.path == OPEN:
+                return self._json(200, {"changed": self.server.select_project(data["id"])})
+            library.forget(data["id"], data["revision"])
+            return self._json(200, {"removed": True})
+
         if self.path in (SELECT, PING, QUIT):
             if data:
                 return self._error(400, "경로 등 추가 정보를 보낼 수 없습니다.")
@@ -356,7 +397,13 @@ class Handler(BaseHTTPRequestHandler):
 
         root = self.server.root
         assert root is not None
+        if self.path == PROFILE:
+            profile = library.connection(root, data, self.server.report())
+            self.server.history_error = False
+            return self._json(200, {"profile": profile})
         if self.path in AI_PATHS and self.server.ai:
+            if self.path == "/api/ai" and self.server.workspace_key and "saved_key" in data:
+                data = library.authorize(root, data)
             result = self.server.ai.handle(
                 root, self.path, data, editable=bool(self.server.edit_key)
             )

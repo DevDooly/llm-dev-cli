@@ -7,7 +7,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import terminal
+from . import library, terminal
 from .doctor import diagnose
 from .evaluation import CASES, PREDICTIONS, prepare_evaluation
 from .files import ProjectError, as_json, inside, read_bytes
@@ -152,6 +152,7 @@ def run_review(args: argparse.Namespace, root: Path, settings: Settings | None) 
         gate = args.fail_on or gate
     diag = diagnose(root, fail_on=gate, ignore=settings.ignore if settings else ())
     name = settings.name if settings else root.name
+    library.record(root, name, diag)
     payload = review_input(diag, settings.stack if settings else None, collect(root).summary())
     before = None
     if args.save:

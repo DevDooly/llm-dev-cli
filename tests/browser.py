@@ -13,10 +13,14 @@ from llm_dev.dashboard import export_report, seed_demo
 from llm_dev.tasks import collect
 from tests.fixture_api import TOKEN, examples, model
 from tests.test_dashboard import running
+from tests.test_library import MemoryVault
 
 
 def main():
-    with tempfile.TemporaryDirectory() as temp:
+    with (
+        tempfile.TemporaryDirectory() as temp,
+        patch.dict(os.environ, {"LLM_DEV_STATE_DIR": str(Path(temp) / "user-state")}),
+    ):
         root = Path(temp) / "demo"
         seed_demo(root)
         report = Path(temp) / "report.html"
@@ -39,10 +43,13 @@ def main():
         (selected / "README.md").write_text("# First project\n- [ ] first task\n", encoding="utf-8")
         (selected / "issue.py").write_bytes(b"eval(data)\n")
         examples(selected)
+        store = MemoryVault()
         with (
+            patch("llm_dev.vault._access", store),
             running(root, True) as server,
             running(graded_root, True) as editable,
             running(None) as launcher,
+            running(None) as restarted,
             patch(
                 "llm_dev.server.choose_folder", side_effect=[None, selected, None, root]
             ) as choose,
@@ -58,11 +65,13 @@ def main():
                     f"http://127.0.0.1:{editable.server_port}/",
                     options[-1],
                     f"http://127.0.0.1:{launcher.server_port}/",
+                    f"http://127.0.0.1:{restarted.server_port}/",
                 ],
                 check=True,
                 timeout=120,
             )
             assert choose.call_count == 4
+            assert len(store.reads) == 2 and not store.keys
             assert not (selected / ".llm-dev").exists()
             assert hits == [
                 "models",
@@ -76,6 +85,10 @@ def main():
                 "internal",
                 "service",
                 "internal",
+                "internal",
+                "internal",
+                "internal",
+                "models",
                 "internal",
                 "internal",
                 "internal",

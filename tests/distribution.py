@@ -53,7 +53,7 @@ def desktop(command, workspace, env):
         assert match, "expected a numeric loopback address"
         port = int(match[1])
 
-        def fetch(path, session=None):
+        def fetch(path, session=None, payload=None):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
             try:
                 if session is None:
@@ -62,7 +62,7 @@ def desktop(command, workspace, env):
                     conn.request(
                         "POST",
                         path,
-                        b"{}",
+                        json.dumps(payload or {}),
                         {
                             "Origin": url.rstrip("/"),
                             "Content-Type": "application/json",
@@ -82,10 +82,19 @@ def desktop(command, workspace, env):
             assert "diagnostics" not in state and "ai" not in state and not state["edit_key"]
             assert b"launch-title" in fetch("/assets/app.js")
             assert json.loads(fetch("/api/project/ping", session))["ok"]
+            recent = state["workspace"]["recent"]
+            assert len(recent) == 1 and recent[0]["folder"] == "테스트 sample"
+            assert json.loads(fetch("/api/project/open", session, {"id": recent[0]["id"]}))[
+                "changed"
+            ]
+            reopened = json.loads(fetch("/api/snapshot"))
+            session = reopened["workspace"]["session"]
+            assert reopened["workspace"]["profile"]["model"] == "gemma:4b"
+            assert not reopened["workspace"]["profile"]["has_key"]
         finally:
             assert json.loads(fetch("/api/project/quit", session))["closed"]
         assert process.wait(timeout=15) == 0
-        print("  no-argument browser launch / empty workspace / clean shutdown passed", flush=True)
+        print("  desktop launch / recent project / restored profile / shutdown passed", flush=True)
     finally:
         if process.poll() is None:
             process.terminate()
@@ -156,6 +165,21 @@ def dashboard(command, workspace, target, env):
         assert b"ai-form" in fetch("/assets/ai.js")
         data = fetch("/api/snapshot")
         assert not data["edit_key"]
+        ws = data["workspace"]
+        assert ws["current_id"] == ws["recent"][0]["id"] and ws["profile"] is None
+        profile = fetch(
+            "/api/ai/profile",
+            {
+                "id": ws["current_id"],
+                "action": "save",
+                "revision": "",
+                "provider": "ollama",
+                "model": "gemma:4b",
+            },
+            data["ai"]["session"],
+        )["profile"]
+        assert not profile["has_key"] and profile["model"] == "gemma:4b"
+        assert fetch("/api/snapshot")["workspace"]["profile"] == profile
         with model() as (options, hits):
             payload = {
                 "provider": "compatible",
@@ -184,6 +208,7 @@ def smoke(artifact: Path):
     with tempfile.TemporaryDirectory() as tmp:
         workspace = Path(tmp)
         env = os.environ.copy()
+        env["LLM_DEV_STATE_DIR"] = str(workspace / "user-state")
         env.pop("PYTHONPATH", None)
         if artifact.suffix == ".whl":
             install = workspace / "installation"
@@ -230,8 +255,6 @@ def smoke(artifact: Path):
             return result.stdout
 
         print(artifact.name, invoke("--version").strip(), flush=True)
-        if artifact.suffix not in (".whl", ".pyz"):
-            desktop(command, workspace, env)
         target = "테스트 sample"
         init = json.loads(invoke("init", target, "--json"))
         assert init["counts"]["create"] >= 25
@@ -258,6 +281,8 @@ def smoke(artifact: Path):
         assert '<script defer src="/' not in report
         assert TOKEN not in report and "검증용 피드백" not in report and '"graded":2' in report
         dashboard(command, workspace, target, env)
+        if artifact.suffix not in (".whl", ".pyz"):
+            desktop(command, workspace, env)
         invoke("init", "jvm", "--stack", "spring", "--preset", "minimal")
         assert (workspace / "jvm" / "pom.xml").is_file()
         (workspace / target / "risk.py").write_text("eval(data)\n", encoding="utf-8")

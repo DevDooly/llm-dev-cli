@@ -9,6 +9,7 @@ import ssl
 import threading
 from pathlib import Path
 
+from . import library
 from .doctor import diagnose
 from .evaluation import (
     CASES,
@@ -148,7 +149,7 @@ def _manual(data: dict, judge: Judge) -> dict:
     return summarize([row], source="manual", threshold=100, profile=judge.profile())
 
 
-def _execute(root: Path, data: dict, job: Job, ca_file: str | None) -> dict:
+def _execute(root: Path, data: dict, job: Job, ca_file: str | None, history: bool) -> dict:
     op = data["op"]
     listing = op == "models"
     client = Client.configured(
@@ -211,6 +212,8 @@ def _execute(root: Path, data: dict, job: Job, ca_file: str | None) -> dict:
             fail_on=settings.fail_on if settings else "error",
             ignore=settings.ignore if settings else (),
         )
+        if history:
+            library.record(root, settings.name if settings else root.name, diagnostics)
         payload = review_input(
             diagnostics, settings.stack if settings else None, collect(root).summary()
         )
@@ -242,7 +245,8 @@ def _execute(root: Path, data: dict, job: Job, ca_file: str | None) -> dict:
 class WebAI:
     """One in-flight inference batch per dashboard. The handler owns all input and output."""
 
-    def __init__(self, ca_file: str | None = None):
+    def __init__(self, ca_file: str | None = None, *, history: bool = False):
+        self.history = history
         self.ca_file = None
         if ca_file:
             try:
@@ -276,7 +280,7 @@ class WebAI:
             self.active = job
         try:
             job.trace("start")
-            return _execute(root, data, job, self.ca_file)
+            return _execute(root, data, job, self.ca_file, self.history)
         finally:
             with self.lock:
                 self.active = None

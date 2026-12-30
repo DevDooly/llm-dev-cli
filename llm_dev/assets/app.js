@@ -39,6 +39,8 @@ const paths = {
   pen: "m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4",
   flask: "M9 3h6M10 3v6L3.5 19A1.4 1.4 0 0 0 5 21h14a1.4 1.4 0 0 0 1.5-2L14 9V3M7 14h10",
   folder: "M3 5h7l2 3h9v12H3z",
+  trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
+  history: "M3 4v6h6M3.6 10a9 9 0 1 1 1.1 7M12 7v5l4 2",
   power: "M12 2v9M5.2 5.8a9 9 0 1 0 13.6 0",
 };
 function icon(name, size = 18) {
@@ -135,6 +137,89 @@ function folderArt() {
   </svg>`;
 }
 
+function recentList(items) {
+  const {current_id, storage_error} = data.workspace;
+  const warning = storage_error ? `<p class="explain problem">${esc(storage_error)}</p>` : "";
+  if (!items.length) return warning || '<p class="explain">아직 최근 진단 기록이 없습니다.</p>';
+  const now = new Date();
+  const pad = n => String(n).padStart(2,"0");
+  return warning + `<ul class="recent-list">${items.map(item => {
+    const d = new Date(item.checked);
+    const date = d.toDateString() === now.toDateString() ? "오늘" :
+      `${d.getFullYear()}.${pad(d.getMonth()+1)}.${pad(d.getDate())}`;
+    const time = `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    const label = item.name || item.folder;
+    const caption = item.folder !== label ? esc(item.folder) + " · " : "";
+    const active = item.id === current_id;
+    return `<li>
+      <button class="recent-open" data-action="open-recent" data-id="${esc(item.id)}" title="${esc(item.folder)} 다시 진단">
+        <span class="recent-icon">${icon("folder",20)}</span>
+        <span class="recent-details">
+          <span class="recent-name"><strong>${esc(label)}</strong>
+            ${active ? '<small class="recent-current">현재</small>' : ""}
+            ${item.revision ? `<small class="recent-saved">${icon("spark",13)}AI 설정</small>` : ""}
+          </span>
+          <span class="recent-caption">${caption}<time datetime="${esc(item.checked)}">${time}</time> · 파일 ${esc(item.files)}개</span>
+        </span>
+        <span class="recent-counts"><span class="${item.errors ? "has-errors" : ""}">오류 ${esc(item.errors)}</span>
+          <span class="${item.warnings ? "has-warnings" : ""}">경고 ${esc(item.warnings)}</span></span>
+        ${icon("right",16)}
+      </button>
+      <button class="square recent-remove" data-action="forget" data-id="${esc(item.id)}" data-revision="${esc(item.revision)}"
+        aria-label="${esc(label)} 목록에서 삭제" title="목록에서 삭제">${icon("trash",16)}</button>
+    </li>`;
+  }).join("")}</ul>`;
+}
+
+function recents() {
+  const {recent, storage_error} = data.workspace;
+  if (!recent.length && !storage_error) return "";
+  return `<section class="panel recent-card" aria-labelledby="recent-title">
+    <div class="panel-title"><h2 id="recent-title">${icon("history",19)}최근 진단한 프로젝트</h2>
+      ${recent.length > 3 ? `<button class="more" data-action="recent">전체 ${recent.length}개 ${icon("arrow",15)}</button>` : ""}
+    </div>
+    ${recentList(recent.slice(0,3))}
+  </section>`;
+}
+
+function showRecents() {
+  if (!data?.workspace) return;
+  if (switching || saving || webAI.busy()) return notify("진행 중인 작업을 마친 뒤 최근 프로젝트를 여세요.");
+  showDialog("최근 프로젝트", `<p class="explain">프로젝트를 선택하면 다시 진단합니다. 저장한 AI 설정은 해당 폴더에서만 불러옵니다.</p>
+    ${recentList(data.workspace.recent)}`, "recent-dialog");
+}
+
+function confirmForget(button) {
+  const {id,revision} = button.dataset;
+  const item = data.workspace.recent.find(row => row.id === id && row.revision === revision);
+  if (!item) return;
+  showDialog("목록에서 삭제할까요?", `<p class="explain"><strong>${esc(item.name)}</strong>의 진단 기록${revision ?
+    "과 저장한 AI 설정 및 모델 API 키를" : "을"} 이 컴퓨터에서 삭제합니다. 프로젝트 파일은 그대로 유지됩니다.</p>
+    <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
+      <button class="primary danger" id="forget-project">삭제하기</button></div>`);
+  $("forget-project").onclick = async () => {
+    if (switching || saving || webAI.busy()) return;
+    switching = true;
+    $("forget-project").disabled = true;
+    try {
+      await projectAction("forget", {id,revision});
+      modal.close();
+      if (id === data.workspace.current_id) {
+        data.workspace.profile = null;
+        webAI.forget();
+      }
+      data.workspace.recent = data.workspace.recent.filter(row => row.id !== id);
+      if (!data.project) welcome();
+      notify("최근 프로젝트에서 삭제했습니다.");
+    } catch (error) {
+      showDialog("기록을 삭제하지 못했습니다", `<p class="explain">${esc(error.message)}</p>`);
+    } finally {
+      switching = false;
+      await refresh();
+    }
+  };
+}
+
 function welcome() {
   document.title = "프로젝트 선택 · llm-dev";
   main.innerHTML = `<div class="launch-wrap">
@@ -154,14 +239,15 @@ function welcome() {
         AI 요청은 ‘AI 실행’에서 버튼을 누를 때만 보냅니다.</p>
       </div>
     </section>
+    ${recents()}
     <div class="launch-version">llm-dev <code>v${esc(data.version)}</code></div>
   </div>`;
 }
 
-function projectAction(name) {
+function projectAction(name, body = {}) {
   return request("/api/project/" + name, {
     method:"POST", headers:{"Content-Type":"application/json","X-LLM-Dev":data.workspace.session},
-    body:"{}"
+    body:JSON.stringify(body)
   });
 }
 
@@ -185,27 +271,27 @@ function clearProject() {
   $("footer").replaceChildren();
 }
 
-async function chooseProject(button) {
+async function chooseProject(button, id = "") {
   if (!data?.workspace || switching || saving) return;
   if (webAI.busy()) return notify("AI 실행을 마치거나 중단한 뒤 폴더를 변경하세요.");
   switching = true;
   button.disabled = true;
   button.setAttribute("aria-busy","true");
   const label = button.innerHTML;
-  button.innerHTML = icon("reload",17) + "폴더 여는 중";
+  if (!id) button.innerHTML = icon("reload",17) + "폴더 여는 중";
   const status = $("choice-status");
-  const message = "폴더 선택 창에서 폴더를 고르면 진단을 시작합니다.";
+  const message = id ? "선택한 프로젝트를 다시 진단하고 있습니다." : "폴더 선택 창에서 폴더를 고르면 진단을 시작합니다.";
   if (status) status.textContent = message;
-  else notify("폴더를 변경하면 입력한 키와 저장하지 않은 AI 결과가 초기화됩니다.");
+  else if (!id) notify("폴더를 변경하면 입력한 키와 저장하지 않은 AI 결과가 초기화됩니다.");
   try {
-    const result = await projectAction("select");
+    const result = await (id ? projectAction("open",{id}) : projectAction("select"));
     if (result.changed) return reopenProject();
     if (status) status.textContent = "";
     notify("폴더 선택을 취소했습니다.");
   } catch (error) {
     const text = error instanceof TypeError ? "대시보드와 연결이 끊겼습니다. 다시 실행해 주세요." : error.message;
-    if (status) status.textContent = text;
-    else showDialog("폴더를 열 수 없습니다", `<p class="explain">${esc(text)}</p>`);
+    if (status) status.textContent = modal.open ? "" : text;
+    if (!status || modal.open) showDialog("폴더를 열 수 없습니다", `<p class="explain">${esc(text)}</p>`);
   } finally {
     switching = false;
     button.disabled = false;
@@ -217,7 +303,7 @@ async function chooseProject(button) {
 function confirmQuit() {
   if (webAI.busy() || switching || saving) return notify("진행 중인 작업을 마친 뒤 종료하세요.");
   showDialog("대시보드를 종료할까요?", `
-    <p class="explain">로컬 서버가 종료되고 이 창에서 입력한 키와 저장하지 않은 결과가 사라집니다.</p>
+    <p class="explain">로컬 서버가 종료되고 저장하지 않은 키와 실행 결과가 사라집니다.</p>
     <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
       <button class="primary" data-action="shutdown">${icon("power",16)}종료하기</button></div>`);
 }
@@ -253,7 +339,10 @@ function heading() {
   return `<div class="page-head">
     <div class="title-area"><div class="title-line"><h1>${esc(name)}</h1>
       ${p.demo ? '<span class="demo-label">체험용</span>' : ""}
-      ${data.workspace ? `<button class="secondary switch-folder" data-action="choose" title="현재 폴더 · ${esc(data.workspace.folder)}">${icon("folder",15)}폴더 변경</button>` : ""}</div>
+      ${data.workspace ? `<div class="project-switch">
+        <button class="secondary switch-folder" data-action="choose" title="현재 폴더 · ${esc(data.workspace.folder)}">${icon("folder",15)}폴더 변경</button>
+        <button class="secondary switch-folder" data-action="recent">${icon("history",15)}최근 프로젝트</button>
+      </div>` : ""}</div>
       <div class="meta">${meta.filter(([a]) => a).map(([a,b]) => `<span>${icon(b,15)}${esc(a)}</span>`).join("<i></i>")}</div>
     </div>
     <div class="tools">
@@ -840,6 +929,9 @@ document.addEventListener("click", event => {
   }
   switch (button.dataset.action) {
     case "choose": chooseProject(button); break;
+    case "recent": showRecents(); break;
+    case "open-recent": chooseProject(button, button.dataset.id); break;
+    case "forget": confirmForget(button); break;
     case "quit": confirmQuit(); break;
     case "shutdown": shutdown(); break;
     case "theme":

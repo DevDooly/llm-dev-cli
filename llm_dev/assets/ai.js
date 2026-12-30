@@ -1,6 +1,6 @@
 "use strict";
 
-// Loaded only by the live server. Credentials live in their password fields, never in snapshots.
+// Loaded only by the live server. Saved keys are resolved by the server, never sent to this form.
 const webAI = (() => {
   const providers = {
     ollama: "Ollama · 로컬 모델", openai: "OpenAI", anthropic: "Anthropic · Claude",
@@ -12,6 +12,7 @@ const webAI = (() => {
     prepare:"실행을 준비하고 있습니다", review:"프로젝트를 진단하고 있습니다",
     judge:"답변을 채점하고 있습니다", finish:"결과를 정리하고 있습니다"};
   let active = null, result = null;
+  let profile = null, writing = false;
   const value = id => $(`ai-${id}`).value;
   const choice = name => $("ai-form").elements.namedItem(name).value;
   const set = (id, text) => { $(`ai-${id}`).textContent = text; };
@@ -49,7 +50,10 @@ const webAI = (() => {
                   <option value="x-api-key">X-API-Key</option><option value="api-key">api-key</option></select></div>
             </div>
             <div id="ai-key-block" hidden>
-              ${password("key","모델 API 키","선택한 제공자의 키를 입력하세요")}
+              <label class="ai-saved-key" id="ai-saved-key" hidden>
+                <input type="checkbox" id="ai-use-key">저장한 API 키 사용 ${icon("lock",15)}
+              </label>
+              <div id="ai-key-entry">${password("key","모델 API 키","선택한 제공자의 키를 입력하세요")}</div>
             </div>
             <div class="ai-field">
               <label id="ai-model-label" for="ai-model">모델</label>
@@ -69,7 +73,15 @@ const webAI = (() => {
               <div class="ai-field"><label for="ai-timeout">모델 요청별 제한 시간 (초)</label>
                 <input id="ai-timeout" type="number" min="1" max="300" value="60" required></div>
             </details>
-            <button class="secondary" id="ai-check" type="button">${icon("pulse",17)}연결 확인</button>
+            <div class="connect-actions">
+              <button class="secondary" id="ai-check" type="button">${icon("pulse",17)}연결 확인</button>
+              ${data.workspace ? `<button class="secondary" id="ai-store-profile" type="button">${icon("folder",17)}<span id="ai-store-label">연결 설정 저장</span></button>` : ""}
+            </div>
+            ${data.workspace ? `<div class="ai-profile" id="ai-profile" hidden>
+              <span id="ai-profile-status"></span>
+              <button type="button" id="ai-restore-profile">불러오기</button>
+              <button type="button" id="ai-delete-profile">삭제</button>
+            </div>` : ""}
           </fieldset>
           <div id="ai-connection-info" role="status" aria-live="polite"></div>
           <p id="ai-key-note" class="ai-note"></p>
@@ -152,12 +164,101 @@ const webAI = (() => {
     $("ai-model").placeholder = local ? "자동 선택 또는 ID 입력" : "모델 ID 입력";
     set("model-help",local ? "설치된 모델을 불러오세요. 후보가 하나면 자동으로 선택합니다." :
       "목록에 없거나 조회 권한이 없다면 텍스트를 생성할 수 있는 모델 ID를 직접 입력하세요.");
-    set("key-note", local ? "Ollama는 이 컴퓨터에서 실행 중인 서버에만 연결합니다. 모델을 새로 설치하지 않습니다." :
-      "키는 이 화면에서만 사용하고 진단·평가 요청 후 지웁니다. 연결 확인도 짧은 생성 요청 1건으로 과금될 수 있습니다.");
     update();
+  }
+  function sameDestination() {
+    return profile?.has_key && profile.provider === value("provider") &&
+      (profile.provider !== "compatible" ||
+       (profile.auth === value("auth") && profile.base_url === value("base").trim().replace(/\/$/,"")));
+  }
+  function usingSavedKey() {
+    return sameDestination() && $("ai-use-key").checked;
+  }
+  function restoreProfile() {
+    if (!$("ai-form")) return;
+    profile = data.workspace?.profile || null;
+    $("ai-provider").value = profile?.provider || "ollama";
+    $("ai-auth").value = profile?.auth || "bearer";
+    $("ai-base").value = profile?.provider === "compatible" ? profile.base_url : "";
+    $("ai-local").value = profile?.provider === "ollama" ? profile.base_url : "http://127.0.0.1:11434";
+    $("ai-timeout").value = profile?.timeout ?? 60;
+    $("ai-use-key").checked = Boolean(profile?.has_key);
+    providerChanged();
+    if (profile) $("ai-model").value = profile.model;
+    update();
+  }
+  function profileState() {
+    const local = value("provider") === "ollama", ws = data.workspace;
+    const message = local ? "Ollama는 이 컴퓨터에서 실행 중인 서버에만 연결합니다." :
+      "연결 확인도 짧은 생성 요청 1건으로 과금될 수 있습니다.";
+    if (!ws) {
+      set("key-note", message + (local ? "" : " 입력한 키는 진단·평가 요청 후 지웁니다."));
+      return;
+    }
+    const stale = profile?.revision !== ws.profile?.revision;
+    const reuse = usingSavedKey();
+    $("ai-saved-key").hidden = !sameDestination();
+    $("ai-key-entry").hidden = Boolean(reuse);
+    $("ai-profile").hidden = !profile && !stale;
+    $("ai-store-profile").disabled = stale || !ws.current_id;
+    $("ai-delete-profile").hidden = stale;
+    set("store-label", !local && !reuse && value("key") ? "키와 설정 저장" : "연결 설정 저장");
+    set("profile-status", stale ? "다른 창에서 설정을 변경했습니다." :
+      profile ? `저장됨 · ${profile.model || "자동 선택"}${profile.has_key ? " · 키 포함" : ""}` : "");
+    const hint = local ? "저장하면 이 프로젝트에서 같은 모델을 불러옵니다." :
+      reuse ? "저장한 키는 이 프로젝트와 서버에서만 사용합니다. 키를 바꾸려면 체크를 해제하세요." :
+      "저장할 때만 모델 키를 OS 보안 저장소에 보관합니다. 진단·평가 요청 후 입력란은 비웁니다.";
+    set("key-note", (ws.storage_error || hint) + " " + message);
+  }
+
+  async function editProfile(action, confirmed = false) {
+    if (active || writing || !data.workspace || !$("ai-form")) return;
+    const deleting = action === "delete", session = data.ai.session;
+    if (!confirmed && (deleting || (profile?.has_key && !usingSavedKey()))) {
+      showDialog(deleting ? "저장한 연결을 삭제할까요?" : "저장한 키를 교체할까요?",
+        `<p class="explain">${deleting ? "이 프로젝트에 저장한 모델 설정과 API 키를 삭제합니다. 최근 진단 기록은 유지됩니다." :
+        "기존 API 키를 지우고 현재 입력한 연결만 저장합니다."}</p>
+        <div class="quit-actions"><button type="button" class="secondary" data-action="dismiss">취소</button>
+        <button type="button" class="primary danger" id="ai-confirm-profile">${deleting ? "삭제하기" : "교체하기"}</button></div>`);
+      $("ai-confirm-profile").onclick = () => {
+        modal.close();
+        if (session === data.ai?.session) editProfile(action,true);
+      };
+      return;
+    }
+    try {
+      const body = {action, id:data.workspace.current_id, revision:profile?.revision || "",
+        ...(deleting ? {} : connection("profile"))};
+      writing = true;
+      lock();
+      feedback("connection","time",deleting ? "저장한 연결을 삭제하고 있습니다." : "이 프로젝트의 연결을 저장하고 있습니다.");
+      const response = post({session},"/profile",body);
+      delete body.key;
+      const saved = await response;
+      if (data.ai?.session !== session) return;
+      data.workspace.profile = saved.profile;
+      data.workspace.storage_error = "";
+      const row = data.workspace.recent.find(item => item.id === data.workspace.current_id);
+      if (row) row.revision = saved.profile?.revision || "";
+      restoreProfile();
+      const text = deleting ? "저장한 연결을 삭제했습니다." : saved.profile.has_key ?
+        "모델 설정과 키를 저장했습니다. 다음에 이 프로젝트를 열면 바로 사용할 수 있습니다." :
+        "모델 설정을 저장했습니다. API 키는 저장하지 않았습니다.";
+      if ($("ai-form")) feedback("connection","pass",text);
+      else notify(text);
+      await refresh();
+    } catch (error) {
+      const message = error instanceof TypeError ? "저장 요청에 실패했습니다. 서버 연결을 확인하세요." : error.message;
+      if ($("ai-form")) feedback("connection","error",message);
+      else notify(message);
+    } finally {
+      writing = false;
+      if ($("ai-form")) lock();
+    }
   }
   function update() {
     if (!$("ai-form")) return;
+    profileState();
     const mode = choice("mode"), source = choice("source"), ai = data.ai;
     const grading = mode !== "review", manual = grading && source === "manual";
     const endpoint = grading && source === "endpoint", file = grading && source === "file";
@@ -187,7 +288,7 @@ const webAI = (() => {
       $("ai-save").checked ? "이전 결과를 갱신합니다. 질문, 답변과 채점 사유는 제외합니다." :
       "결과는 이 탭에서만 확인할 수 있습니다.");
     set("run-label",mode === "both" ? "진단과 평가 실행" : modes[mode] + " 실행");
-    $("ai-run").disabled = Boolean(active || (grading && !manual && missing));
+    $("ai-run").disabled = Boolean(active || writing || (grading && !manual && missing));
   }
 
   function loadModels(models) {
@@ -202,9 +303,9 @@ const webAI = (() => {
   function model() {
     return $("ai-model-list").hidden ? value("model").trim() : value("model-list");
   }
-  function payload(op, job) {
+  function connection(op) {
     const provider = value("provider");
-    const body = {op, job, provider, timeout:Number(value("timeout"))};
+    const body = {provider, timeout:Number(value("timeout"))};
     if (!$("ai-timeout").checkValidity()) throw new Error("연결 설정에서 제한 시간을 1~300초로 지정하세요.");
     if (provider === "compatible") {
       body.base_url = value("base").trim();
@@ -212,14 +313,19 @@ const webAI = (() => {
       if (!body.base_url) throw new Error("호환 서버의 API 기본 주소를 입력하세요.");
     }
     if (provider === "ollama") body.base_url = value("local").trim();
+    else if (usingSavedKey()) body.saved_key = profile.revision;
     else {
       body.key = value("key");
-      if (!body.key && provider !== "compatible") throw new Error("모델 API 키를 입력하세요.");
+      if (!body.key && provider !== "compatible" && op !== "profile") throw new Error("모델 API 키를 입력하세요.");
     }
     if (op === "models") return body;
     body.model = model();
     if (provider !== "ollama" && !body.model) throw new Error("모델을 선택하거나 모델 ID를 입력하세요.");
-    if (op === "check") return body;
+    return body;
+  }
+  function payload(op, job) {
+    const body = {op, job, ...connection(op)};
+    if (op === "check" || op === "models") return body;
     body.save = $("ai-save").checked;
     if (op !== "review") {
       body.source = choice("source");
@@ -322,14 +428,14 @@ const webAI = (() => {
     pending(job);
   }
   function lock() {
-    for (const id of ["ai-connection","ai-options"]) $(id).disabled = Boolean(active);
-    $("ai-form").setAttribute("aria-busy",String(Boolean(active)));
+    for (const id of ["ai-connection","ai-options"]) $(id).disabled = Boolean(active || writing);
+    $("ai-form").setAttribute("aria-busy",String(Boolean(active || writing)));
     $("ai-stop").hidden = !active;
     $("ai-run").hidden = Boolean(active);
     update();
   }
   async function run(op) {
-    if (active) return;
+    if (active || writing) return;
     const setup = op === "models" || op === "check";
     const area = setup ? "connection" : "run";
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -364,7 +470,7 @@ const webAI = (() => {
         else feedback("connection","pass",`${answer.model} · 연결 및 응답 생성 확인`);
       } else {
         result = answer;
-        if (answer.saved) await refresh();
+        if (answer.saved || answer.review) await refresh();
         if (!$("ai-form")) return notify("AI 실행이 끝났습니다. AI 실행 탭에서 결과를 확인하세요.");
         feedback("run",answer.evaluation?.graded === 0 ? "warning":"pass",
           answer.evaluation?.graded === 0 ? "채점할 응답이 없어 결과를 저장하지 않았습니다." :
@@ -399,10 +505,11 @@ const webAI = (() => {
     };
     form.oninput = event => {
       const id = event.target.id;
-      if (id === "ai-base" || id === "ai-local") {
+      if (id === "ai-base" || id === "ai-local" || id === "ai-auth") {
         clearPassword("key");
         resetModels();
       }
+      if (id === "ai-use-key") clearPassword("key");
       if (id === "ai-endpoint" || event.target.name === "source") clearPassword("endpoint-key");
       if ($("ai-connection").contains(event.target)) feedback("connection");
       feedback("run");
@@ -412,12 +519,18 @@ const webAI = (() => {
       clearPassword(btn.dataset.clear);
       feedback("connection");
       feedback("run");
+      update();
     };
+    if (data.workspace) {
+      $("ai-store-profile").onclick = () => editProfile("save");
+      $("ai-delete-profile").onclick = () => editProfile("delete");
+      $("ai-restore-profile").onclick = restoreProfile;
+    }
     $("ai-models").onclick = () => run("models");
     $("ai-check").onclick = () => run("check");
     $("ai-run").onclick = () => run(choice("mode"));
     $("ai-stop").onclick = () => stop();
-    providerChanged();
+    restoreProfile();
     lock();
     if (active) pending(active);
     output();
@@ -429,5 +542,6 @@ const webAI = (() => {
     }
     if (active) stop(true);
   });
-  return {body, mount, update, busy: () => Boolean(active), reset: () => { result = null; }};
+  return {body, mount, update, forget:restoreProfile, busy: () => Boolean(active || writing),
+    reset: () => { result = null; profile = null; }};
 })();
