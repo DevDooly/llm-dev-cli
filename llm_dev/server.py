@@ -44,6 +44,9 @@ HISTORY_PATHS = {
         "evaluate",
         "comparisons",
         "remove-comparison",
+        "questions",
+        "save-question",
+        "delete-question",
     )
 }
 AI_PATHS = ("/api/ai", "/api/ai/status", "/api/ai/cancel")
@@ -164,6 +167,7 @@ class Dashboard(ThreadingHTTPServer):
             "/api/history/list",
             "/api/history/compare",
             "/api/history/comparisons",
+            "/api/history/questions",
             PING,
         ):
             yield
@@ -191,6 +195,10 @@ class Dashboard(ThreadingHTTPServer):
         return result
 
     def run_history(self, root: Path, action: str, data: dict) -> dict:
+        if action in ("questions", "save-question", "delete-question"):
+            return library.questions(
+                root, action, data, self.report() if action == "save-question" else None
+            )
         if action not in ("diagnose", "evaluate"):
             return library.runs(root, action, data)
         if set(data) != {"project"} or library.identity(root) != data["project"]:
@@ -398,7 +406,13 @@ class Handler(BaseHTTPRequestHandler):
                 <= (
                     MAX_BODY
                     if self.path
-                    in ("/api/ai", PROFILE, "/api/history/delete", "/api/history/remove-comparison")
+                    in (
+                        "/api/ai",
+                        PROFILE,
+                        "/api/history/delete",
+                        "/api/history/remove-comparison",
+                        "/api/history/save-question",
+                    )
                     else 1024
                 )
                 or len(self.headers.get_all("Content-Length", [])) != 1

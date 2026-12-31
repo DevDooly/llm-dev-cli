@@ -76,7 +76,8 @@ def main():
                 timeout=120,
             )
             assert choose.call_count == 4
-            assert len(store.reads) == 8 and not store.keys
+            # The batch resolves two targets and a separate judge once each.
+            assert len(store.reads) == 11 and not store.keys
             assert not (selected / ".llm-dev").exists()
             assert hits == [
                 "models",
@@ -100,6 +101,14 @@ def main():
                 "models",
                 "internal",
                 "alt",
+                "grader",
+                "grader",
+                "internal",
+                "internal",
+                "alt",
+                "alt",
+                "grader",
+                "grader",
                 "grader",
                 "grader",
                 "internal",

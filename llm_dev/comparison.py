@@ -1,9 +1,10 @@
-"""One explicit question, independent answers and one common, blind grading pass."""
+"""Independent answers for one prompt or a saved test set, with a shared blind judge."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from time import perf_counter_ns
 from typing import TYPE_CHECKING
@@ -77,19 +78,15 @@ def _selection(root: Path, item: dict, ca_file: str | None) -> Selection:
 
 def _prepare(
     root: Path, data: dict, ca_file: str | None
-) -> tuple[list[Selection], Selection | None, dict, list[str]]:
+) -> tuple[list[Selection], Selection | None, list[dict], list[str]]:
     if data.get("project") != library.identity(root):
         raise Conflict("프로젝트가 변경됐습니다. 새로고침하세요.")
     rows = data.get("models")
-    question = data.get("question")
-    reference = data.get("reference", "")
+    batch = "case_ids" in data
+    inputs = {"case_ids", "revision"} if batch else {"question", "reference"}
     limit = data.get("limit", 1024)
     if (
-        data.keys() - {"op", "job", "project", "question", "reference", "limit", "models", "judge"}
-        or not isinstance(question, str)
-        or not isinstance(reference, str)
-        or not question.strip()
-        or len(question.encode()) + len(reference.encode()) > 12000
+        data.keys() - {"op", "job", "project", "limit", "models", "judge"} - inputs
         or not isinstance(rows, list)
         or not 2 <= len(rows) <= 6
         or type(limit) is not int
@@ -99,6 +96,16 @@ def _prepare(
         raise ProjectError(
             "모델 2~6개, 질문과 참고 정답 합계 12,000바이트 이하, 출력 한도와 채점 방식을 확인하세요."
         )
+    prompts = library.selected_questions(root, data) if batch else [data]
+    for pair in prompts:
+        q, ref = pair.get("question"), pair.get("reference", "")
+        if (
+            not isinstance(q, str)
+            or not q.strip()
+            or not isinstance(ref, str)
+            or len(q.encode()) + len(ref.encode()) > 12000
+        ):
+            raise ProjectError("질문과 참고 정답을 확인하세요. 합계 12,000바이트까지 가능합니다.")
     models = [_selection(root, item, ca_file) for item in rows]
     identities = {s.identity() for s in models}
     if len(identities) != len(models):
@@ -106,7 +113,7 @@ def _prepare(
     index = data["judge"]
     if index is None:
         judge = None
-        if reference.strip():
+        if not batch and data.get("reference", "").strip():
             raise ProjectError("참고 정답을 사용하려면 채점 모델을 선택하세요.")
     elif type(index) is int and 0 <= index < len(models):
         judge = models[index]
@@ -123,12 +130,15 @@ def _prepare(
     for item in [*rows, index] if isinstance(index, dict) else rows:
         if any(key in item["model"] or key in item.get("base_url", "") for key in secrets):
             raise ProjectError("모델 ID와 서버 주소에 API 키를 포함할 수 없습니다.")
-    case = {"input": _mask(question, secrets)}
-    if not case["input"]:
-        raise ProjectError("질문을 입력하세요.")
-    if reference.strip():
-        case["reference"] = _mask(reference, secrets)
-    return models, judge, case, secrets
+    cases = []
+    for pair in prompts:
+        case = {"input": _mask(pair["question"], secrets)}
+        if not case["input"]:
+            raise ProjectError("질문을 입력하세요.")
+        if judge and pair.get("reference", "").strip():
+            case["reference"] = _mask(pair["reference"], secrets)
+        cases.append(case)
+    return models, judge, cases, secrets
 
 
 def _mask(value: str, secrets: list[str]) -> str:
@@ -139,6 +149,7 @@ def _mask(value: str, secrets: list[str]) -> str:
 
 def _answer(selection: Selection, question: str, limit: int, secrets: list[str], job: Job) -> dict:
     client = selection.client
+    client.last_usage = Usage()
     row: dict = {"ok": False, "latency_ms": None, "scores": None, "grading": None}
     try:
         if client.provider == "ollama":
@@ -159,8 +170,7 @@ def _answer(selection: Selection, question: str, limit: int, secrets: list[str],
     return {**client.identity(), **row, "usage": selection.metrics()}
 
 
-def _grade(judge: Selection, case: dict, rows: list[dict], secrets: list[str], job: Job) -> None:
-    ready = [row for row in rows if row["ok"]]
+def _grade(judge: Selection, ready: list[tuple[dict, dict]], secrets: list[str], job: Job) -> None:
     client = judge.client
     grader = Judge(client, service_key="", before_rate=job.check_cancelled)
     if ready and client.provider == "ollama":
@@ -168,10 +178,10 @@ def _grade(judge: Selection, case: dict, rows: list[dict], secrets: list[str], j
         try:
             client.authorize("")
         except ProjectError as exc:
-            for row in ready:
+            for _, row in ready:
                 row["grade_error"] = str(exc)
             return
-    for n, row in enumerate(ready):
+    for n, (case, row) in enumerate(ready):
         job.advance("judge", n, len(ready))
         client.last_usage = Usage()
         try:
@@ -183,9 +193,55 @@ def _grade(judge: Selection, case: dict, rows: list[dict], secrets: list[str], j
     job.check_cancelled()
 
 
+def _sum_cost(uses: list[dict]) -> dict:
+    known = [Decimal(str(u["cost_usd"])) for u in uses if u["cost_usd"] is not None]
+    missing = len(uses) - len(known)
+    return {
+        "cost_usd": None if missing else float(sum(known)),
+        "known_usd": float(sum(known)),
+        "missing": missing,
+        "requests": len(uses),
+    }
+
+
+def _rollup(uses: list[dict]) -> dict:
+    result = _sum_cost(uses)
+    for key in ("input_tokens", "output_tokens", "cached_tokens"):
+        values = [u[key] for u in uses]
+        result[key] = None if None in values else sum(values)
+    sources = {u["cost_source"] for u in uses}
+    result["cost_source"] = next(iter(sources)) if len(sources) == 1 else "mixed"
+    return result
+
+
+def _aggregate(rows: list[dict]) -> dict:
+    """Count failed requests in spending, never in averages or as free samples."""
+    times = [r["latency_ms"] for r in rows if r["ok"]]
+    scores = [r["scores"] for r in rows if r["scores"]]
+    generation = [r["usage"] for r in rows]
+    grading = [r["grading"] for r in rows if r["grading"]]
+    return {
+        "provider": rows[0]["provider"],
+        "model": rows[0]["model"],
+        "ok": bool(times),
+        "answered": len(times),
+        "graded": len(scores),
+        "count": len(rows),
+        "latency_ms": sum(times) / len(times) if times else None,
+        "scores": {
+            k: sum(s[k] for s in scores) / len(scores) for k in ("accuracy", "relevance", "safety")
+        }
+        if scores
+        else None,
+        "usage": _rollup(generation),
+        "grading": _rollup(grading) if grading else None,
+        "total": _sum_cost(generation + grading),
+    }
+
+
 def _summary(result: dict) -> dict:
     """An allowlist prevents new text fields, answers and credentials leaking into history."""
-    fields = (
+    fields: tuple[str, ...] = (
         "at",
         "version",
         "judge",
@@ -195,7 +251,18 @@ def _summary(result: dict) -> dict:
         "rubric",
         "price_date",
     )
-    metrics = ("provider", "model", "ok", "latency_ms", "scores", "usage", "grading")
+    metrics: tuple[str, ...] = (
+        "provider",
+        "model",
+        "ok",
+        "latency_ms",
+        "scores",
+        "usage",
+        "grading",
+    )
+    if "case_count" in result:
+        fields += ("case_count",)
+        metrics += ("answered", "graded", "count", "total")
     return {
         **{field: result[field] for field in fields},
         "rows": [{field: row[field] for field in metrics} for row in result["rows"]],
@@ -203,28 +270,45 @@ def _summary(result: dict) -> dict:
 
 
 def run(root: Path, data: dict, job: Job, ca_file: str | None) -> dict:
-    models, judge, case, secrets = _prepare(root, data, ca_file)
+    models, judge, cases, secrets = _prepare(root, data, ca_file)
     limit = data.get("limit", 1024)
-    rows = []
-    # Serial calls avoid local GPU contention. Only the actual answer request is timed.
-    for n, selection in enumerate(models):
-        job.advance("generate", n, len(models))
-        rows.append(_answer(selection, case["input"], limit, secrets, job))
+    # Group by model so a local runtime need not swap weights for every question.
+    matrix: list[list[dict]] = [[] for _ in cases]
+    ready = []
+    total = len(models) * len(cases)
+    for m, selection in enumerate(models):
+        for i, case in enumerate(cases):
+            job.advance("generate", m * len(cases) + i, total)
+            row = _answer(selection, case["input"], limit, secrets, job)
+            matrix[i].append(row)
+            if row["ok"]:
+                ready.append((case, row))
     if judge:
-        _grade(judge, case, rows, secrets, job)
+        _grade(judge, ready, secrets, job)
     job.advance("finish")
-    result = {
+    batch = "case_ids" in data
+    rows = (
+        [_aggregate(list(column)) for column in zip(*matrix, strict=True)] if batch else matrix[0]
+    )
+    result: dict = {
         "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "version": __version__,
         "judge": judge.client.identity() if judge else None,
         "judge_index": data["judge"] if type(data["judge"]) is int else None,
         "limit": limit,
-        "reference_used": "reference" in case,
+        "reference_used": "reference" in cases[0],
         "rubric": RUBRIC_VERSION if judge else None,
         "price_date": PRICE_DATE,
         "rows": rows,
-        "question": case["input"],
     }
+    if batch:
+        result["case_count"] = len(cases)
+        result["cases"] = [
+            {"question": case["input"], "reference": case.get("reference", ""), "rows": answers}
+            for case, answers in zip(cases, matrix, strict=True)
+        ]
+    else:
+        result["question"] = cases[0]["input"]
     if any(r["ok"] for r in rows):
         result["id"] = library.record_comparison(root, data["project"], _summary(result))
     return result

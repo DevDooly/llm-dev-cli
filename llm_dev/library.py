@@ -20,6 +20,8 @@ from .files import Conflict, ProjectError, as_json, digest, is_link, parse_objec
 from .providers import Client, sanitize, validate_key
 
 LIMIT = 10
+CASE_LIMIT = 50
+CASES_CHANGED = "저장한 질문이 다른 화면에서 변경됐습니다. 목록을 다시 불러오세요."
 UNAVAILABLE = "최근 프로젝트, 연결 설정 또는 실행 이력을 읽거나 저장할 수 없습니다. 사용자 폴더 권한을 확인하세요."
 STALE = "저장된 연결이 바뀌었습니다. 새로고침한 뒤 다시 시도하세요."
 MOVED = "이전 폴더를 찾을 수 없거나 폴더가 바뀌었습니다. 폴더 선택으로 다시 열어 주세요."
@@ -85,6 +87,10 @@ def _database(*, write: bool = False) -> Iterator[sqlite3.Connection]:
                     id TEXT PRIMARY KEY, project TEXT NOT NULL, summary TEXT NOT NULL)"""
             )
             con.execute("CREATE INDEX IF NOT EXISTS comparisons_project ON comparisons(project)")
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS case_sets (
+                    project TEXT PRIMARY KEY, revision TEXT NOT NULL, contents TEXT NOT NULL)"""
+            )
             if write:
                 con.execute("BEGIN IMMEDIATE")
             yield con
@@ -133,7 +139,8 @@ def _record(con: sqlite3.Connection, root: Path, uid: str, name: str, diag: dict
     )
     # Keep older saved connections accessible until the user explicitly removes them.
     con.execute(
-        """DELETE FROM projects WHERE settings='' AND id NOT IN
+        """DELETE FROM projects WHERE settings='' AND id NOT IN (SELECT project FROM case_sets)
+           AND id NOT IN
            (SELECT id FROM projects ORDER BY checked DESC LIMIT ?)""",
         (LIMIT,),
     )
@@ -179,6 +186,105 @@ def record_comparison(root: Path, uid: str, summary: dict) -> str | None:
         return key
     except ProjectError:
         return None
+
+
+def _questions(con: sqlite3.Connection, uid: str) -> dict:
+    row = con.execute("SELECT * FROM case_sets WHERE project=?", (uid,)).fetchone()
+    return {
+        "limit": CASE_LIMIT,
+        "revision": row["revision"] if row else "",
+        "items": parse_object(row["contents"], "저장한 질문")["items"] if row else [],
+    }
+
+
+def _pair(data: dict) -> dict:
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"question", "reference"}
+        or not all(isinstance(v, str) and v.strip() for v in data.values())
+    ):
+        raise ProjectError("테스트 질문과 모범 답변을 모두 입력하세요.")
+    pair = {k: sanitize(v, multiline=True) for k, v in data.items()}
+    if any(not v or v.count("[redacted]") > data[k].count("[redacted]") for k, v in pair.items()):
+        raise ProjectError("질문과 모범 답변에서 인증 정보나 개인 정보를 제거해 주세요.")
+    if sum(len(v.encode()) for v in pair.values()) > 12000:
+        raise ProjectError("질문과 모범 답변 한 쌍은 12,000바이트까지 저장할 수 있습니다.")
+    return pair
+
+
+def questions(root: Path, action: str, data: dict, report: dict | None = None) -> dict:
+    """Only explicit, local project requests can retrieve or change the saved text."""
+    uid = identity(root)
+    if data.get("project") != uid:
+        raise Conflict(history.STALE)
+    common = {"project", "revision", "id"}
+    fields = {
+        "questions": {"project"},
+        "save-question": common | {"question", "reference"},
+        "delete-question": common,
+    }
+    bulk = action == "save-question" and set(data) == {"project", "revision", "items"}
+    if not bulk and fields.get(action) != set(data):
+        raise ProjectError(history.BAD_REQUEST)
+    with _database(write=action != "questions") as con:
+        book = _questions(con, uid)
+        if action == "questions":
+            return book
+        if book["revision"] != data["revision"]:
+            raise Conflict(CASES_CHANGED)
+        items = book["items"]
+        key = "" if bulk else data["id"]
+        index = next((i for i, item in enumerate(items) if item["id"] == key), None)
+        if index is None and (key != "" or action == "delete-question"):
+            raise Conflict(CASES_CHANGED)
+        if action == "save-question":
+            incoming = data["items"] if bulk else [{k: data[k] for k in ("question", "reference")}]
+            if not isinstance(incoming, list) or not incoming:
+                raise ProjectError("저장할 질문이 없습니다.")
+            if index is not None:
+                items[index] = {"id": key, **_pair(incoming[0])}
+            else:
+                if len(items) + len(incoming) > CASE_LIMIT:
+                    raise ProjectError(
+                        f"질문은 프로젝트마다 {CASE_LIMIT}개까지 저장할 수 있습니다."
+                    )
+                for n, pair in enumerate(incoming, 1):
+                    try:
+                        items.append({"id": secrets.token_hex(16), **_pair(pair)})
+                    except ProjectError as exc:
+                        if bulk:
+                            raise ProjectError(f"{n}행에서 오류가 발생했습니다. {exc}") from None
+                        raise
+            if not _row(con, uid) and report:
+                _record(con, root, uid, report["project"]["name"], report["diagnostics"])
+        elif index is not None:
+            items.pop(index)
+        if items:
+            book["revision"] = secrets.token_hex(16)
+            con.execute(
+                "INSERT OR REPLACE INTO case_sets(project,revision,contents) VALUES(?,?,?)",
+                (uid, book["revision"], as_json({"items": items}, compact=True)),
+            )
+        else:
+            con.execute("DELETE FROM case_sets WHERE project=?", (uid,))
+            book["revision"] = ""
+        return book
+
+
+def selected_questions(root: Path, data: dict) -> list[dict]:
+    book = questions(root, "questions", {"project": data.get("project")})
+    ids = data.get("case_ids")
+    if (
+        not isinstance(ids, list)
+        or not 1 <= len(ids) <= CASE_LIMIT
+        or not all(isinstance(k, str) for k in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ProjectError("실행할 테스트 질문을 선택하세요.")
+    options = {item["id"]: item for item in book["items"]}
+    if data.get("revision") != book["revision"] or not set(ids) <= options.keys():
+        raise Conflict(CASES_CHANGED)
+    return [options[key] for key in ids]
 
 
 def runs(root: Path, action: str, data: dict) -> dict:
@@ -365,6 +471,7 @@ def forget(uid: str, revision: str) -> None:
         con.execute("DELETE FROM projects WHERE id=?", (uid,))
         con.execute("DELETE FROM runs WHERE project=?", (uid,))
         con.execute("DELETE FROM comparisons WHERE project=?", (uid,))
+        con.execute("DELETE FROM case_sets WHERE project=?", (uid,))
         _drop_key(row)
 
 

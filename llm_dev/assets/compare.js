@@ -1,38 +1,42 @@
 "use strict";
 
-// Live dashboard only. Inputs and credentials stay in the form. Only the last live result
-// survives a tab change. The server has a separate, text-free history representation.
+// The explicit question library is separate from the text-free comparison history.
+// Only the last live result survives a tab change.
 const webCompare = (() => {
   let live = null, active = null;
   const label = {ollama:"Ollama",openai:"OpenAI",anthropic:"Claude",gemini:"Gemini",compatible:"호환 API"};
   const source = {custom:"직접 단가",standard:"표준 단가",reported:"서버 보고",local:"로컬 API",unknown:"미확인"};
-  const time = ms => !Number.isFinite(ms) ? "—" : ms < 1000 ? ms+" ms" : (ms/1000).toLocaleString("ko-KR",{maximumFractionDigits:3,minimumFractionDigits:2})+"초";
+  const time = ms => !Number.isFinite(ms) ? "—" : ms < 1000 ? Number(ms.toFixed(2))+" ms" : (ms/1000).toLocaleString("ko-KR",{maximumFractionDigits:3,minimumFractionDigits:2})+"초";
   const date = at => new Date(at).toLocaleString("ko-KR",{hour12:false});
   const usd = n => n == null ? "미확인" : n === 0 ? "$0" : n < 1e-9 ? "<$0.000000001" :
     "$"+n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:9});
-  const value = row => row.scores ? qualityKeys.reduce((n,[key])=>n+row.scores[key],0)/3 : null;
+  const value = row => row.scores ? Number((qualityKeys.reduce((n,[key])=>n+row.scores[key],0)/3).toPrecision(14)) : null;
   const points = n => n == null ? "—" : n.toFixed(2);
   const tokens = n => !Number.isFinite(n) ? "—" : n.toLocaleString("ko-KR");
   const badge = i => `<span class="cmp-id tone-${i}">${String.fromCharCode(65+i)}</span>`;
   const model = (r,i) => `<div class="cmp-identity">${badge(i)}<div><b>${esc(r.model)}</b><small>${esc(label[r.provider])}</small></div></div>`;
   const message = err => err instanceof TypeError ? "서버 연결을 확인하세요." : err.message;
-  const number = (row, key) => !row.ok ? null : key==="quality" ? value(row) :
-    key==="speed" ? row.latency_ms : row.usage.cost_usd;
+  const number = (row,key)=>{
+    if (!row.ok || (row.count && (key==="quality"?row.graded:row.answered)!==row.count)) return null;
+    return key==="quality" ? value(row) : key==="speed" ? row.latency_ms : (row.total||row.usage).cost_usd;
+  };
   const pillars = [
     ["quality","품질","spark",n=>points(n)+" / 5"],
     ["speed","응답 시간","time",time],
     ["cost","생성 비용","layers",usd]
   ];
+  const batchPillars=pillars.map(([key,_,glyph,display],i)=>[key,["평균 품질","평균 응답 시간","총비용"][i],glyph,display]);
   function leader(rows, [key, name, glyph, display]) {
-    const eligible = rows.filter(r=>r.ok);
+    const batch=Boolean(rows[0]?.count);
+    const eligible = rows.filter(r=>batch || r.ok);
     const known = eligible.filter(r=>number(r,key)!=null);
     const all = known.length===eligible.length;
     const best = (key==="quality" ? Math.max : Math.min)(...known.map(r=>number(r,key)));
     const winners = known.filter(r=>number(r,key)===best);
     const draw = winners.length>1;
-    const word = {quality:"최고 품질",speed:"가장 빠른 응답",cost:"최저 생성 비용"}[key];
+    const word = batch?{quality:"최고 평균 품질",speed:"가장 빠른 평균 응답",cost:"최저 총비용"}[key]:{quality:"최고 품질",speed:"가장 빠른 응답",cost:"최저 생성 비용"}[key];
     const title = known.length<2 ? name : (draw?"공동 ":"")+word;
-    const info = !known.length ? (key==="quality" ? "채점 결과 없음" : "측정값 없음") :
+    const info = batch && !all ? `전체 문항 기준 · ${known.length}/${eligible.length}개 모델 산정` : !known.length ? (key==="quality" ? "채점 결과 없음" : "측정값 없음") :
       !all ? known.length+"개 확인 · "+(eligible.length-known.length)+"개 미확인" :
       draw ? winners.length+"개 모델 동률" : "";
     return `<div class="cmp-lead cmp-${key}"><h3>${icon(glyph,16)}${title}</h3>
@@ -57,12 +61,67 @@ const webCompare = (() => {
         <small>${use.cost_source==="unknown"?(use.input_tokens==null?"사용량 없음":"단가 없음"):source[use.cost_source]}</small></td>
     </tr>`;
   }
+  function batchRow(row,i,run) {
+    const {answered,graded,count,latency_ms:ms,scores}=row;
+    const speeds=run.rows.map(r=>r.latency_ms||0);
+    const breakdown=scores?qualityKeys.map(([k,title])=>`<span>${title} ${points(scores[k])}</span>`).join(""):"";
+    return `<tr data-model-index="${i}">
+      <th scope="row">${model(row,i)}${answered<count?tag("error",(count-answered)+"건 응답 실패"):""}</th>
+      <td data-label="평균 품질"><strong>${points(value(row))}${scores?" / 5":""}</strong>
+        <small class="cmp-grades">${breakdown}</small></td>
+      <td data-label="평균 응답 시간"><strong>${time(ms)}</strong>
+        ${answered?`<progress aria-label="평균 응답 시간 (ms)" max="${Math.max(...speeds)}" value="${ms}"></progress>`:""}</td>
+      <td data-label="완료 건수"><strong>응답 ${answered}/${count}</strong>
+        <small>${run.judge?`채점 ${graded}/${count}`:"채점 안 함"}</small></td>
+      <td data-label="총비용"><strong>${esc(subtotal([row.total]))}</strong>
+        <small>생성 ${esc(subtotal([row.usage]))}</small>
+        ${run.judge?`<small>채점 ${row.grading?esc(subtotal([row.grading])):"호출 없음"}</small>`:""}</td></tr>`;
+  }
+
+  function caseBrowser(run) {
+    return `<section class="panel batch-detail">
+      <div class="panel-title"><h2>질문별 답변</h2><div class="book-buttons">
+        <button type="button" data-step="-1" class="secondary">이전</button>
+        <button type="button" data-step="1" class="secondary">다음</button></div></div>
+      <div class="ai-field"><label for="cmp-detail-question">테스트 질문</label>
+        <select id="cmp-detail-question">${run.cases.map((c,i)=>`<option value="${i}">${i+1} / ${run.case_count} · ${esc(c.question.slice(0,130))}</option>`).join("")}</select></div>
+      <div class="case-pair"></div><div class="cmp-answers"></div>
+    </section>`;
+  }
+
+  function showCase(root,run,order) {
+    const select=root.querySelector("#cmp-detail-question");
+    const index=Number(select.value), item=run.cases[index];
+    root.querySelector(".case-pair").innerHTML=`<div><small>질문 ${index+1}</small><p>${esc(item.question)}</p></div>
+      ${item.reference?`<div><small>모범 답변</small><p>${esc(item.reference)}</p></div>`:""}`;
+    root.querySelector(".cmp-answers").innerHTML=order.map(r=>{
+      const i=run.rows.indexOf(r);
+      return answer(item.rows[i],i,true);
+    }).join("");
+    select.onchange=()=>showCase(root,run,order);
+    for(const button of root.querySelectorAll("[data-step]")){
+      const next=index+Number(button.dataset.step);
+      button.disabled=next<0||next>=run.case_count;
+      button.onclick=()=>{select.value=String(next);select.onchange();};
+    }
+  }
+
+  function spending(items) {
+    let amount=0, missing=0, requests=0;
+    for (const use of items) {
+      requests+=use.requests??1;
+      missing+=use.missing??Number(use.cost_usd==null);
+      amount+=use.known_usd??use.cost_usd??0;
+    }
+    amount=Number(amount.toPrecision(14));
+    return {requests,missing,known_usd:amount,cost_usd:missing?null:amount};
+  }
+
   function subtotal(items) {
-    const known = items.filter(u=>u?.cost_usd!=null);
-    if (!items.length) return "해당 없음";
-    if (!known.length) return "미확인";
-    const missing = items.length-known.length;
-    return usd(known.reduce((sum,u)=>sum+u.cost_usd,0))+(missing?` + ${missing}건 미확인`:"");
+    const {known_usd,requests,missing}=spending(items);
+    if (!requests) return "해당 없음";
+    if (requests===missing) return missing===1?"미확인":missing+"건 미확인";
+    return usd(known_usd)+(missing?` + ${missing}건 미확인`:"");
   }
   function tally(run) {
     const made = run.rows.map(r=>r.usage);
@@ -71,8 +130,9 @@ const webCompare = (() => {
       ${run.judge ? `<span>채점 <b>${esc(subtotal(judged))}</b></span>` : ""}
       <span>예상 합계 <b>${esc(subtotal([...made,...judged]))}</b></span></div>`;
   }
-  function answer(r,i) {
+  function answer(r,i,batch=false) {
     return `<article class="panel cmp-answer">${model(r,i)}
+      ${batch?`<small class="case-metrics">응답 ${time(r.latency_ms)} · 생성 ${esc(usd(r.usage.cost_usd))} · 입력 ${tokens(r.usage.input_tokens)} / 출력 ${tokens(r.usage.output_tokens)} 토큰</small>`:""}
       ${r.ok?`<div class="cmp-text" dir="auto">${esc(r.answer)}</div>`:`<p class="cmp-error">${esc(r.error)}</p>`}
       ${r.scores?`<div class="cmp-reason"><b>${icon("spark",15)}채점 근거 · ${points(value(r))}점</b><p>${esc(r.reason)}</p></div>`:
         r.grade_error?`<p class="cmp-error">채점 실패 · ${esc(r.grade_error)}</p>`:""}
@@ -80,7 +140,7 @@ const webCompare = (() => {
       </article>`;
   }
   // What-if pricing never leaves this page. Always start from the original measurements.
-  const adjustable = u=>u && u.cost_source!=="reported" && Number.isFinite(u.input_tokens) && Number.isFinite(u.output_tokens);
+  const adjustable = u=>u && !["reported","mixed"].includes(u.cost_source) && Number.isFinite(u.input_tokens) && Number.isFinite(u.output_tokens);
   function pricingRows(run) {
     const rows=run.rows.map((r,i)=>({model:r.model,id:i,uses:[r.usage]}));
     if (run.judge) {
@@ -120,36 +180,49 @@ const webCompare = (() => {
       for (const usage of uses.filter(adjustable)) {
         usage.cost_usd=Number(((usage.input_tokens*input+usage.output_tokens*output)/1e6).toPrecision(14));
         usage.cost_source="custom";
+        if (usage.requests) { usage.known_usd=usage.cost_usd; usage.missing=0; }
+      }
+    }
+    const batch=Boolean(run.case_count), columns=batch?batchPillars:pillars;
+    if (batch && rates) {
+      for (const r of run.rows) r.total=spending([r.usage,r.grading].filter(Boolean));
+      for (const c of run.cases||[]) for (const [i,r] of c.rows.entries()) {
+        for(const [use,id] of [[r.usage,i],[r.grading,run.judge_index??"judge"]]){
+          if(!rates[id] || !adjustable(use)) continue;
+          use.cost_usd=(use.input_tokens*rates[id][0]+use.output_tokens*rates[id][1])/1e6;
+        }
       }
     }
     const ok = run.rows.filter(r=>r.ok).length;
-    const graded = run.rows.filter(r=>r.scores).length;
+    const graded = batch?run.rows.reduce((n,r)=>n+r.graded,0):run.rows.filter(r=>r.scores).length;
     const ordinary = run.judge_index!=null;
-    const extra = run.judge ? `채점 ${graded}/${ok} · ${ordinary ? badge(run.judge_index):"전용"} ${esc(label[run.judge.provider])} / ${esc(run.judge.model)}` : "채점 안 함";
+    const extra = run.judge ? `채점 ${graded}/${batch?run.rows.length*run.case_count:ok} · ${ordinary ? badge(run.judge_index):"전용"} ${esc(label[run.judge.provider])} / ${esc(run.judge.model)}` : "채점 안 함";
     root.innerHTML=`<div class="cmp-results">
       <section class="panel cmp-board">
-        <div class="panel-title"><h2>${archived?"저장한 비교":"비교 결과"}<span class="count">${ok}/${run.rows.length}개 응답</span></h2>
+        <div class="panel-title"><h2>${batch?"일괄 비교 결과":archived?"저장한 비교":"비교 결과"}<span class="count">${batch?run.case_count+"문항 × "+run.rows.length+"개 모델":ok+"/"+run.rows.length+"개 응답"}</span></h2>
           <span class="muted">${date(run.at)}</span></div>
-        ${archived?'<p class="ai-note">이력에서는 수치만 볼 수 있습니다. 질문과 답변, 채점 근거는 저장하지 않습니다.</p>':
+        ${batch?(archived?'<p class="ai-note">저장된 집계입니다. 문항별 답변과 채점 근거는 실행 직후에만 표시됩니다.</p>':""):archived?'<p class="ai-note">이력에서는 수치만 볼 수 있습니다. 질문과 답변, 채점 근거는 저장하지 않습니다.</p>':
           `<p class="cmp-ask">${esc(run.question)}</p>`}
         <div class="cmp-run-info">${extra} · 출력 한도 ${esc(run.limit)} 토큰${run.reference_used?" · 참고 정답 사용":""}</div>
         ${rates?`<div class="cmp-preview">현재 화면에만 변경 단가 적용 중 <button type="button" data-restore>원래 비용 보기</button></div>`:""}
         ${!archived && ok && !run.id?'<p class="cmp-error">비교는 완료했지만 이 컴퓨터에 이력을 저장하지 못했습니다.</p>':""}
-        ${ok ? `<div class="cmp-leaders">${pillars.map(p=>leader(run.rows,p)).join("")}</div>` :
+        ${ok ? `<div class="cmp-leaders">${columns.map(p=>leader(run.rows,p)).join("")}</div>` :
           '<p class="cmp-error">완료된 답변이 없습니다. 각 모델의 연결과 오류를 확인하세요.</p>'}
         <table class="cmp-table" aria-label="모델별 답변 품질, 응답 시간과 생성 비용">
-          <thead><tr><th scope="col">모델</th>${pillars.slice(0,2).map(sortHeader).join("")}
-          <th scope="col">입력 / 출력</th>${sortHeader(pillars[2])}</tr></thead><tbody></tbody>
+          <thead><tr><th scope="col">모델</th>${columns.slice(0,2).map(sortHeader).join("")}
+          <th scope="col">${batch?"완료 건수":"입력 / 출력"}</th>${sortHeader(columns[2])}</tr></thead><tbody></tbody>
         </table>
         <div class="cmp-totals">${pricingRows(run).length?`<button type="button" class="more" data-reprice>${icon("pen",14)}단가로 다시 계산</button>`:""}${tally(run)}</div>
-        <p class="ai-note">품질은 정확성·관련성·안전성의 5점 만점 평균입니다. 시간은 모델 로딩과 통신을 포함한 전체 답변 1회 기준입니다. 순위는 성공한 답변 중 확인된 값으로만 계산합니다.</p>
+        <p class="ai-note">${batch?
+          "품질은 채점한 답변의 정확성·관련성·안전성 평균입니다. 시간은 응답에 성공한 요청의 평균이며 로딩과 통신을 포함합니다. 총비용은 생성비와 채점비를 합산합니다. 지표별로 전 문항이 측정된 모델만 순위에 포함합니다.":
+          "품질은 정확성·관련성·안전성의 5점 만점 평균입니다. 시간은 모델 로딩과 통신을 포함한 전체 답변 1회 기준입니다. 순위는 성공한 답변 중 확인된 값으로만 계산합니다."}</p>
         <details class="cmp-detail"><summary>채점과 비용 계산 기준 ${icon("down",15)}</summary>
           <p>${run.judge?`같은 채점 모델에 모델명 없이 답변을 하나씩 보냈습니다.${ordinary?" 채점 모델도 비교 대상이므로 자기 답변에 유리할 수 있습니다.":""} 참고용 점수로 활용하세요.`:"채점 요청 없이 답변만 생성했습니다."}</p>
           <p>시간에는 모델 목록 확인과 채점을 제외합니다. 초당 토큰은 전체 출력 토큰을 응답 시간으로 나눈 값입니다. 생성 비용은 각 답변에 사용한 입력·출력 토큰을 기준으로 합니다. 채점 비용은 합계에 따로 포함됩니다.</p>
           <p>표준 단가는 ${esc(run.price_date)} 기준 USD 추정치입니다. 무료 구간과 계약 할인, 장비·전기 요금은 반영하지 않습니다. 미확인 호출과 실패한 요청에도 과금될 수 있습니다.</p>
         </details>
       </section>
-      ${archived?"":`<div class="cmp-answers"></div>`}</div>`;
+      ${archived?"":batch?caseBrowser(run):`<div class="cmp-answers"></div>`}</div>`;
     function sortHeader([key,name]) {
       return `<th scope="col" aria-sort="none"><button type="button" data-sort="${key}">${name} ${icon("swap",14)}</button></th>`;
     }
@@ -161,8 +234,9 @@ const webCompare = (() => {
         if (left==null || right==null) return Number(left==null)-Number(right==null);
         return direction*(left-right);
       });
-      root.querySelector("tbody").innerHTML=rows.map(r=>metricRow(r,run.rows.indexOf(r),run)).join("");
-      if (!archived) root.querySelector(".cmp-answers").innerHTML=rows.map(r=>answer(r,run.rows.indexOf(r))).join("");
+      root.querySelector("tbody").innerHTML=rows.map(r=>(batch?batchRow:metricRow)(r,run.rows.indexOf(r),run)).join("");
+      if(!archived && batch) showCase(root,run,rows);
+      else if (!archived) root.querySelector(".cmp-answers").innerHTML=rows.map(r=>answer(r,run.rows.indexOf(r))).join("");
       for (const button of root.querySelectorAll("[data-sort]")) {
         button.parentElement.setAttribute("aria-sort",button.dataset.sort!==order?"none":direction===1?"ascending":"descending");
         button.onclick=()=>{
@@ -176,6 +250,191 @@ const webCompare = (() => {
     paint();
     root.querySelector("[data-reprice]")?.addEventListener("click",()=>recalculate(root,original,archived,rates));
     root.querySelector("[data-restore]")?.addEventListener("click",()=>show(root,original,archived));
+  }
+
+  function questionPicker() {
+    return `<div class="cmp-tabs book-switch" role="group" aria-label="질문 방식">
+      <button type="button" id="cmp-one" aria-pressed="true">질문 하나</button>
+      <button type="button" id="cmp-batch" aria-pressed="false">저장한 질문 · 일괄 실행</button>
+    </div>
+    <div id="book" hidden>
+      <div class="book-bar">
+        <label class="cmp-check"><input id="book-all" type="checkbox">전체 선택 <b id="book-size"></b></label>
+        <button type="button" class="more" id="book-reload">목록 새로고침</button>
+      </div>
+      <div id="book-list"></div>
+      <p class="cmp-error" role="alert" id="book-error" hidden></p>
+      <div id="book-tools"><button type="button" class="secondary" id="book-add">＋ 질문과 모범 답변 추가</button>
+        <button type="button" class="secondary" id="book-paste">여러 개 붙여넣기</button></div>
+      <div id="book-editor" hidden>
+        <div id="book-import" class="ai-field" hidden>
+          <label for="book-tsv">질문과 모범 답변 두 열 붙여넣기</label>
+          <textarea id="book-tsv" rows="6" spellcheck="false" placeholder="예시 질문 1&#9;모범 답변 1&#10;예시 질문 2&#9;모범 답변 2"></textarea>
+          <p class="ai-note">표에서 제목을 빼고 두 열을 복사하세요. 한 줄에 한 쌍씩, 질문과 답변은 탭으로 구분합니다. 기존 목록 뒤에 추가됩니다.</p>
+        </div>
+        <div class="ai-field"><label for="book-question">테스트 질문</label>
+          <textarea id="book-question" rows="3" maxlength="12000" placeholder="모든 모델에 똑같이 보낼 질문" spellcheck="false"></textarea></div>
+        <div class="ai-field"><label for="book-reference">모범 답변 <small>채점할 때만 전달</small></label>
+          <textarea id="book-reference" rows="3" maxlength="12000" placeholder="정확한 답과 꼭 포함할 근거를 적으세요." spellcheck="false"></textarea></div>
+        <div class="book-bar"><span id="book-bytes" class="ai-note"></span>
+          <div class="book-buttons"><button type="button" id="book-cancel" class="secondary">취소</button>
+          <button type="button" id="book-save" class="primary">질문 저장</button></div>
+        </div>
+      </div>
+      <p class="ai-note book-note">질문과 모범 답변은 이 컴퓨터에 프로젝트당 최대 50쌍까지 평문으로 저장합니다. API 키와 개인정보는 입력하지 마세요.</p>
+    </div>`;
+  }
+
+  function historyRequest(workspace,action,extra={}) {
+    return request("/api/history/"+action,{
+      method:"POST",headers:{"Content-Type":"application/json","X-LLM-Dev":workspace.session},
+      body:JSON.stringify({project:workspace.current_id,...extra})
+    });
+  }
+
+  function questionBook(changed) {
+    const box=$("book"), list=$("book-list"), editor=$("book-editor"), all=$("book-all");
+    const q=$("book-question"), ref=$("book-reference"), tsv=$("book-tsv"), workspace=data.workspace;
+    const here=()=>box.isConnected && data?.workspace?.session===workspace.session;
+    let book=null, editing="", loading=false, selected=new Set();
+    const batch=()=>!box.hidden;
+    const count=()=>batch()?selected.size:1;
+    const blocked=()=>batch() && (loading || !book || !editor.hidden || !selected.size);
+    const error=msg=>errorAt($("book-error"),msg);
+    function updateState() {
+      const size=book?.items.length||0;
+      all.disabled=loading || !size;
+      all.checked=Boolean(size && size===selected.size);
+      all.indeterminate=selected.size>0 && selected.size<size;
+      $("book-size").textContent=loading?"불러오는 중":selected.size+" / "+size;
+      $("book-tools").hidden=!editor.hidden || !book || size>=book.limit;
+      $("book-paste").disabled=loading;
+      $("book-add").disabled=loading;
+      $("book-reload").disabled=loading || !editor.hidden;
+      $("book-save").disabled=loading;
+      $("book-cancel").disabled=loading;
+      $("cmp-one").disabled=loading;
+      q.readOnly=ref.readOnly=tsv.readOnly=loading;
+      for (const el of list.querySelectorAll("button,input")) el.disabled=loading || (!editor.hidden && el.tagName==="BUTTON");
+      changed();
+    }
+    function draw() {
+      list.innerHTML=book.items.map((item,i)=>`<div class="book-item">
+        <label class="cmp-check"><input type="checkbox" data-case="${i}" ${selected.has(item.id)?"checked":""}>
+          <span><small>질문 ${i+1}</small><b>${esc(item.question)}</b></span></label>
+        <div class="book-buttons"><button type="button" data-edit="${i}" aria-label="질문 ${i+1} 수정">수정</button>
+        <button type="button" data-remove="${i}" aria-label="질문 ${i+1} 삭제">삭제</button></div>
+        <details><summary>모범 답변 보기</summary><p>${esc(item.reference)}</p></details>
+      </div>`).join("") || '<p class="book-empty">첫 질문과 모범 답변을 저장하면 다음에도 바로 실행할 수 있습니다.</p>';
+      updateState();
+    }
+    const lines=()=>tsv.value.split(/\r?\n/).filter(s=>s.trim());
+    function meter() {
+      if (!$("book-import").hidden) {
+        $("book-bytes").textContent=`${lines().length}쌍 입력 · ${book.limit-book.items.length}쌍 추가 가능`;
+        return;
+      }
+      const bytes=new TextEncoder().encode(q.value.trim()+ref.value.trim()).length;
+      $("book-bytes").textContent=bytes.toLocaleString("ko-KR")+" / 12,000 B";
+    }
+    function edit(item=null,paste=false) {
+      tsv.value="";
+      $("book-import").hidden=!paste;
+      q.parentElement.hidden=ref.parentElement.hidden=paste;
+      editing=item?.id||"";
+      q.value=item?.question||"";
+      ref.value=item?.reference||"";
+      editor.hidden=!item;
+      error("");
+      meter();
+      updateState();
+      if(item) (paste?tsv:q).focus();
+    }
+    async function sync(action="questions",extra={}) {
+      if (loading || !here() || active) return;
+      loading=true;
+      error("");
+      updateState();
+      try {
+        const next=await historyRequest(workspace,action,extra);
+        if (!here()) return;
+        const prior=new Set(book?.items.map(r=>r.id));
+        selected=new Set(next.items.filter(r=>action==="questions" || !prior.has(r.id) || selected.has(r.id)).map(r=>r.id));
+        book=next;
+        edit();
+        draw();
+        if (action==="save-question") {
+          notify("질문과 모범 답변을 저장했습니다.");
+          if (!extra.id) list.scrollTop=list.scrollHeight;
+        }
+      } catch(err) {
+        if(here()) error(message(err));
+      } finally {
+        loading=false;
+        if(here()) updateState();
+      }
+    }
+    function mode(batchMode) {
+      if (loading) return;
+      box.hidden=!batchMode;
+      $("cmp-one").setAttribute("aria-pressed",String(!batchMode));
+      $("cmp-batch").setAttribute("aria-pressed",String(batchMode));
+      $("cmp-single").hidden=batchMode;
+      $("cmp-sample").hidden=batchMode;
+      if (batchMode && !book) sync();
+      else changed();
+    }
+    $("cmp-one").onclick=()=>mode(false);
+    $("cmp-batch").onclick=()=>mode(true);
+    $("book-reload").onclick=()=>sync();
+    $("book-add").onclick=()=>edit({});
+    $("book-paste").onclick=()=>edit({},true);
+    $("book-cancel").onclick=()=>edit();
+    q.oninput=ref.oninput=tsv.oninput=meter;
+    $("book-save").onclick=()=>{
+      const paste=!$("book-import").hidden;
+      const pairs=paste?lines().map(s=>s.split("\t")):[[q.value,ref.value]];
+      if(!pairs.length || (!editing && pairs.length+book.items.length>book.limit))
+        return error(`추가할 질문을 1~${book.limit-book.items.length}개 입력하세요.`);
+      const items=[], keys=groups().map(g=>read(g,"key")).filter(Boolean);
+      for (const [i,cells] of pairs.entries()) {
+        const [question,reference]=cells.map(s=>s.trim());
+        const prefix=paste?(i+1)+"행 · ":"";
+        if (cells.length!==2 || !question || !reference) return error(prefix+"테스트 질문과 모범 답변을 두 칸에 입력하세요.");
+        if (new TextEncoder().encode(question+reference).length>12000) return error(prefix+"한 쌍의 길이를 12,000바이트 이하로 줄여 주세요.");
+        if(keys.some(key=>question.includes(key)||reference.includes(key))) return error(prefix+"질문이나 모범 답변에서 API 키를 제거해 주세요.");
+        items.push({question,reference});
+      }
+      const payload={revision:book.revision,...(paste?{items}:{id:editing,...items[0]})};
+      if(new TextEncoder().encode(JSON.stringify(payload)).length>65000) return error("붙여넣은 내용이 너무 깁니다. 여러 번으로 나눠 저장하세요.");
+      sync("save-question",payload);
+    };
+    all.onchange=()=>{
+      selected=new Set(all.checked?book.items.map(r=>r.id):[]);
+      draw();
+    };
+    list.onchange=e=>{
+      if (e.target.dataset.case==null) return;
+      const id=book.items[Number(e.target.dataset.case)].id;
+      if(e.target.checked) selected.add(id); else selected.delete(id);
+      updateState();
+    };
+    list.onclick=e=>{
+      const button=e.target.closest("button");
+      if(!button || loading || active) return;
+      if(button.dataset.edit!=null) return edit(book.items[Number(button.dataset.edit)]);
+      const i=Number(button.dataset.remove), item=book.items[i], revision=book.revision;
+      showDialog("저장한 질문을 삭제할까요?",`<p class="explain">질문 ${i+1}과 모범 답변을 이 프로젝트에서 삭제합니다. 이전 비교 이력은 유지됩니다.</p>
+        <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
+        <button class="primary danger" id="book-confirm">삭제하기</button></div>`);
+      $("book-confirm").onclick=()=>{
+        modal.close();
+        sync("delete-question",{id:item.id,revision});
+      };
+    };
+    return {batch,count,blocked,selection:()=>({
+      revision:book.revision,case_ids:book.items.filter(r=>selected.has(r.id)).map(r=>r.id)
+    })};
   }
 
   function body() {
@@ -201,7 +460,8 @@ const webCompare = (() => {
           <section class="panel cmp-prompt">
             <div class="panel-title"><h2><span class="ai-step">2</span>공통 질문과 채점</h2>
               <button type="button" id="cmp-sample" class="more">예시 넣기 ${icon("arrow",15)}</button></div>
-            <div class="ai-field"><label for="cmp-question">모든 모델에 보낼 질문</label>
+            ${questionPicker()}
+            <div class="ai-field" id="cmp-single"><label for="cmp-question">모든 모델에 보낼 질문</label>
               <textarea rows="4" maxlength="12000" spellcheck="false" id="cmp-question" placeholder="비교하고 싶은 질문을 한 번만 입력하세요."></textarea></div>
             <div class="cmp-settings">
               <div class="ai-field"><label for="cmp-judge">공통 채점 모델</label><select id="cmp-judge"></select></div>
@@ -217,7 +477,7 @@ const webCompare = (() => {
             <div id="cmp-notice" class="ai-disclosure"></div>
             <div class="cmp-action"><span class="ai-note">순차 실행 · 요청별 시간 측정</span>
               <button type="button" class="primary" id="cmp-run">${icon("play",17)}비교 실행</button></div>
-            <p class="ai-note cmp-privacy">질문과 답변, 채점 근거, 입력한 키는 이력에 저장하지 않습니다. 이 컴퓨터에는 프로젝트별 모델명과 측정값을 최대 100회 보관합니다.</p>
+            <p class="ai-note cmp-privacy">비교 이력에는 모델명과 측정값 등 실행 정보만 프로젝트별로 최대 100회 보관합니다. 질문·답변 원문, 채점 근거와 입력한 키는 이력에 남지 않습니다.</p>
           </section>
         </fieldset>
       </form>
@@ -420,22 +680,26 @@ const webCompare = (() => {
     const outside = ()=>Boolean(chosen() && solo.checked);
     const targets = ()=>selected.filter(m=> !outside() || m!==chosen());
     const title = m=>m.model+" · "+label[m.provider]+" #"+m.group.dataset.group;
+    const book=questionBook(explain);
     function explain() {
       const n=targets().length, grader=chosen();
       const allLocal=selected.every(m=>m.provider==="ollama");
       $("cmp-count").textContent=n+" / 6"+(outside()?" + 채점 1":"");
       $("cmp-count").classList.toggle("bad",n>6);
       $("cmp-solo-wrap").hidden=!grader;
-      $("cmp-ref-box").hidden=judge.value==="off";
-      $("cmp-run").disabled=n<2 || n>6;
-      const plan=grader ? `채점 ${n}회`:"채점 없음";
+      $("cmp-ref-box").hidden=book.batch() || judge.value==="off";
+      const total=n*book.count();
+      $("cmp-run").disabled=n<2 || n>6 || book.blocked();
+      $("cmp-run").innerHTML=icon("play",17)+(book.batch()?`질문 ${book.count()}개 일괄 실행`:"비교 실행");
+      const plan=grader ? `채점 ${total}회`:"채점 없음";
       const summary = !n?"답변 모델을 2개 이상 선택하세요":n<2?"답변 모델을 1개 더 선택하세요":
-        n>6?"답변 모델을 6개 이하로 줄이세요":`생성 ${n}회 · ${plan} · 최대 ${n*(grader?2:1)}회 호출`;
+        n>6?"답변 모델을 6개 이하로 줄이세요":book.blocked()?"질문을 저장하고 실행할 항목을 선택하세요":
+        `${book.batch()?book.count()+"문항 × "+n+"개 모델 · ":""}생성 ${total}회 · ${plan} · 최대 ${total*(grader?2:1)}회 호출`;
       const names=targets().map(m=>esc(title(m))).join(", ");
       $("cmp-notice").innerHTML=`<strong>${icon("info",16)}${summary}</strong>
         ${n?`<p>질문 수신 · ${names}</p>`:""}
         <p>${grader?`<b>${esc(title(grader))}</b>에 질문, 참고 정답과 각 답변을 보내 정확성·관련성·안전성을 채점합니다.${outside()?"":" 자기 답변도 평가합니다."}`:
-          "같은 질문에 대한 모델별 답변, 시간과 비용을 비교합니다."}</p>
+          "모범 답변은 전송하지 않고 답변과 시간, 비용을 비교합니다."}</p>
         <p>${allLocal&&n?"로컬 API 요금은 $0입니다. 장비와 전력 비용은 제외됩니다.":"외부 서버에 민감한 정보를 보내지 마세요. 생성과 채점 모두 과금될 수 있습니다."}</p>`;
     }
     function priceFields(m) {
@@ -573,12 +837,18 @@ const webCompare = (() => {
         }
         return cfg;
       }
-      const question=$("cmp-question").value.trim();
-      if (!question) throw Error("모든 모델에 보낼 질문을 입력하세요.");
-      const reference=chosen()?$("cmp-reference").value.trim():"";
-      if (new TextEncoder().encode(question+reference).length>12000) throw Error("질문과 참고 정답의 합을 12,000바이트 이내로 줄여 주세요.");
+      if (book.blocked()) throw Error("저장한 질문을 선택하세요.");
+      let prompts;
+      if (book.batch()) prompts=book.selection();
+      else {
+        const question=$("cmp-question").value.trim();
+        if (!question) throw Error("모든 모델에 보낼 질문을 입력하세요.");
+        const reference=chosen()?$("cmp-reference").value.trim():"";
+        if (new TextEncoder().encode(question+reference).length>12000) throw Error("질문과 참고 정답의 합을 12,000바이트 이내로 줄여 주세요.");
+        prompts={question,reference};
+      }
       if (targets().length<2 || targets().length>6) throw Error("답변 모델을 2~6개 선택하세요.");
-      return {op:"compare",project:data.workspace.current_id,question,reference,limit:Number($("cmp-limit").value),
+      return {op:"compare",project:data.workspace.current_id,...prompts,limit:Number($("cmp-limit").value),
         models:targets().map(row),judge:!chosen()?null:outside()?row(chosen()):selected.indexOf(chosen())};
     }
     function view(name) {
@@ -631,10 +901,7 @@ const webCompare = (() => {
 
   async function archive() {
     const box=$("cmp-archive"), workspace=data.workspace;
-    const requestHistory=(action,extra={})=>request("/api/history/"+action,{
-      method:"POST",headers:{"Content-Type":"application/json","X-LLM-Dev":workspace.session},
-      body:JSON.stringify({project:workspace.current_id,...extra})
-    });
+    const requestHistory=(action,extra)=>historyRequest(workspace,action,extra);
     const stillHere=()=>box.isConnected && workspace.session===data?.workspace?.session;
     box.innerHTML='<div class="panel initial" role="status">비교 이력을 불러오는 중입니다.</div>';
     try {
@@ -646,7 +913,7 @@ const webCompare = (() => {
       }
       box.innerHTML=`<div class="panel cmp-records">
         <div class="ai-field"><label for="cmp-record">이 프로젝트의 모델 비교 · ${items.length}회</label>
-          <select id="cmp-record">${items.map((r,i)=>`<option value="${i}">${date(r.at)} · ${r.rows.map(m=>esc(m.model)).join(" / ")}</option>`).join("")}</select></div>
+          <select id="cmp-record">${items.map((r,i)=>`<option value="${i}">${date(r.at)} · ${r.case_count?r.case_count+"문항 일괄 · ":""}${r.rows.map(m=>esc(m.model)).join(" / ")}</option>`).join("")}</select></div>
         <button class="secondary" type="button" id="cmp-delete">${icon("trash",15)}선택 삭제</button>
         <button class="secondary" type="button" id="cmp-delete-all">전체 삭제</button></div>
         <div id="cmp-old-result"></div>`;
@@ -689,6 +956,7 @@ const webCompare = (() => {
     if ($("cmp-config")) {
       for (const input of $("cmp-config").querySelectorAll("input[type=password],textarea")) input.value="";
       $("cmp-output").replaceChildren();
+      $("book-list").replaceChildren();
     }
   }
   window.addEventListener("pagehide",()=>{

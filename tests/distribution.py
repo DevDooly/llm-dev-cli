@@ -253,8 +253,42 @@ def dashboard(command, workspace, target, env):
                 term not in json.dumps(saved, ensure_ascii=False)
                 for term in ("500권", "검증용 피드백", "몇 권", "answer", "question", options[-1])
             )
+            book = fetch("/api/history/questions", project, ws["session"])
+            for question in ("권수 한도는?", "최대 몇 권 빌리나요?"):
+                book = fetch(
+                    "/api/history/save-question",
+                    {
+                        **project,
+                        "revision": book["revision"],
+                        "id": "",
+                        "question": question,
+                        "reference": "모범 5권",
+                    },
+                    ws["session"],
+                )
+            batch = fetch(
+                "/api/ai",
+                {
+                    **project,
+                    "op": "compare",
+                    "job": secrets.token_hex(16),
+                    "case_ids": [r["id"] for r in book["items"]],
+                    "revision": book["revision"],
+                    "models": [
+                        {**cfg, "model": "internal", "prices": [1.25, 10]},
+                        {**cfg, "model": "alt", "prices": [0.2, 1.25]},
+                    ],
+                    "judge": {**cfg, "model": "grader", "prices": [1, 2]},
+                },
+                key,
+            )
+            assert batch["case_count"] == 2 and len(batch["cases"]) == 2
+            assert [r["total"]["cost_usd"] for r in batch["rows"]] == [0.001272, 0.0008662]
+            snapshot = fetch("/api/history/comparisons", project, ws["session"])["items"][0]
+            assert "cases" not in snapshot and snapshot["rows"] == batch["rows"]
+            assert all(r["graded"] == 2 and r["latency_ms"] > 0 for r in batch["rows"])
         print(
-            "  live dashboard / web catalog / diagnosis / grading / history / model comparison passed",
+            "  live dashboard / web catalog / diagnosis / grading / history / single and batch comparison passed",
             flush=True,
         )
     finally:

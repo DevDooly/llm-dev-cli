@@ -174,7 +174,7 @@ async function exerciseModelComparison(page) {
     for (const width of widths) {
       await page.setViewportSize({width,height:840});
       const ok = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
-        [...document.querySelectorAll(".navrow,#tabs,.cmp-board,.cmp-table,.cmp-lead,.cmp-answer,.cmp-columns,.cmp-rate,.cmp-connect,.cmp-prompt,.cmp-records")].
+        [...document.querySelectorAll(".navrow,#tabs,.cmp-board,.cmp-table,.cmp-lead,.cmp-answer,.cmp-columns,.cmp-rate,.cmp-connect,.cmp-prompt,.cmp-records,.book-switch,.book-item,#book-editor,.case-pair,.batch-detail")].
           every(el=>el.scrollWidth<=el.clientWidth+1));
       assert.ok(ok,"Comparison overflow at "+width);
     }
@@ -235,6 +235,72 @@ async function exerciseModelComparison(page) {
   assert.match(await page.locator(".cmp-answer").first().innerText(),/최대 5권/);
   await fits();
   await page.click("#cmp-setup");
+  await page.click("#cmp-batch");
+  await page.locator("#book-add").waitFor();
+  assert(await page.isDisabled("#cmp-run"));
+  async function savePair(question,reference) {
+    await page.fill("#book-question",question);
+    await page.fill("#book-reference",reference);
+    await page.click("#book-save");
+    await page.locator("#book-editor").waitFor({state:"hidden"});
+  }
+  await page.click("#book-add");
+  await page.click("#book-save");
+  await page.locator("#book-error").waitFor();
+  await savePair("질문 A <em>제목</em>","모범 A · 5권");
+  await page.click("#book-add");
+  await fits();
+  await savePair("질문 B","모범 B · 수정 전");
+  await page.click('[data-edit="1"]');
+  assert.equal(await page.inputValue("#book-question"),"질문 B");
+  await savePair("질문 B-2","모범 B · 5권");
+  assert.equal(await page.locator(".book-item em").count(),0);
+  await page.uncheck("#book-all");
+  assert(await page.isDisabled("#cmp-run"));
+  await page.check('[data-case="1"]');
+  assert.match(await page.innerText("#cmp-notice"),/최대 4회 호출/);
+  await page.check("#book-all");
+  assert.match(await page.innerText("#cmp-notice"),/최대 8회 호출/);
+  const batch=await send();
+  assert.equal(batch.case_ids.length,2);
+  assert(!("question" in batch || "reference" in batch));
+  assert.match(await page.innerText("#cmp-output"),/2문항 × 2개 모델/);
+  assert.match(await page.innerText(".cmp-bill"),/\$0\.0021382/);
+  assert.match(await page.innerText(".cmp-cost"),/\$0\.0008662/);
+  assert.match(await page.innerText(".case-pair"),/모범 A/);
+  await page.click('[data-step="1"]');
+  assert.match(await page.innerText(".case-pair"),/모범 B · 5권/);
+  await page.click('[data-sort="cost"]');
+  assert.match(await page.locator(".cmp-answer").first().innerText(),/500권/);
+  await fits();
+  await page.click("[data-reprice]");
+  for (const input of await page.locator("#cmp-adjust input").all()) await input.fill("0");
+  await page.click("#cmp-apply");
+  assert.match(await page.innerText(".cmp-bill"),/예상 합계\s+\$0$/);
+  await page.click("#cmp-past");
+  await page.locator("#cmp-record").waitFor();
+  assert.match(await page.innerText("#cmp-archive"),/\$0\.0021382/);
+  assert(!/질문 A|모범 B|검증용 피드백/.test(await page.innerText("#cmp-archive")));
+  await fits();
+  await page.click("#cmp-delete");
+  await page.click("#cmp-confirm-delete");
+  await page.waitForFunction(()=>document.querySelectorAll("#cmp-record option").length===1);
+  await page.click("#cmp-setup");
+  await page.click('[data-remove="1"]');
+  await page.click("#book-confirm");
+  await page.waitForFunction(()=>document.querySelectorAll(".book-item").length===1);
+  await page.click("#book-paste");
+  await page.fill("#book-tsv","문항 다\t정답 다\n누락");
+  await page.click("#book-save");
+  assert.match(await page.innerText("#book-error"),/2행/);
+  assert.equal(await page.locator(".book-item").count(),1);
+  await page.fill("#book-tsv","문항 다\t정답 다\n문항 라\t정답 라");
+  await page.click("#book-save");
+  await page.waitForFunction(()=>document.querySelectorAll(".book-item").length===3);
+  assert.match(await page.innerText("#cmp-notice"),/최대 12회 호출/);
+  await page.click("#cmp-one");
+  assert.match(await page.inputValue("#cmp-question"),/개인 질문/);
+  console.log("Saved pairs, selections, batch totals, drill-down, editing, deletion and "+widths.length*3+" layouts passed");
   await page.selectOption("#cmp-judge","off");
   await page.click('button[aria-label="grader 제외"]');
   await page.click("#cmp-more");

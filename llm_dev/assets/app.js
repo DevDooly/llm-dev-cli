@@ -198,7 +198,7 @@ function confirmForget(button) {
   const {id,revision} = button.dataset;
   const item = data.workspace.recent.find(row => row.id === id && row.revision === revision);
   if (!item) return;
-  showDialog("목록에서 삭제할까요?", `<p class="explain"><strong>${esc(item.name)}</strong>의 모든 진단·평가·모델 비교 이력${revision ?
+  showDialog("목록에서 삭제할까요?", `<p class="explain"><strong>${esc(item.name)}</strong>의 저장한 질문·모범 답변과 모든 진단·평가·모델 비교 이력${revision ?
     "과 저장한 AI 설정 및 모델 API 키를" : "을"} 이 컴퓨터에서 삭제합니다. 프로젝트 파일은 그대로 유지됩니다.</p>
     <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
       <button class="primary danger" id="forget-project">삭제하기</button></div>`);
@@ -311,7 +311,7 @@ async function chooseProject(button, id = "") {
 function confirmQuit() {
   if (webAI.busy() || switching || saving) return notify("진행 중인 작업을 마친 뒤 종료하세요.");
   showDialog("대시보드를 종료할까요?", `
-    <p class="explain">로컬 서버를 종료하고 저장하지 않은 키, 질문과 답변, 채점 사유를 지웁니다. 저장된 연결과 진단·평가·모델 비교 이력은 이 컴퓨터에 남습니다.</p>
+    <p class="explain">로컬 서버를 종료하고 저장하지 않은 키, 질문과 답변, 채점 사유를 지웁니다. 저장한 질문·모범 답변, 연결과 진단·평가·모델 비교 이력은 이 컴퓨터에 남습니다.</p>
     <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
       <button class="primary" data-action="shutdown">${icon("power",16)}종료하기</button></div>`);
 }
