@@ -7,10 +7,11 @@ import re
 import secrets
 import sqlite3
 import sys
+import threading
 import time
 from collections import Counter
 from collections.abc import Iterator
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,6 +27,9 @@ WRONG_TARGET = (
     "저장한 키는 같은 프로젝트의 동일한 제공자, 서버 주소와 인증 헤더에만 쓸 수 있습니다."
 )
 FIELDS = {"provider", "model", "auth", "base_url", "timeout"}
+# Only one writer can commit to the user database. Queue our own threads before
+# opening a connection so their wait does not consume SQLite's inter-process timeout.
+_writer = threading.Lock()
 
 
 def _directory() -> Path:
@@ -58,7 +62,11 @@ def _database(*, write: bool = False) -> Iterator[sqlite3.Connection]:
             db.touch(mode=0o600)
         if not db.is_file():
             raise ProjectError(UNAVAILABLE)
-        with closing(sqlite3.connect(db, timeout=2)) as con, con:
+        with (
+            _writer if write else nullcontext(),
+            closing(sqlite3.connect(db, timeout=5 if write else 2)) as con,
+            con,
+        ):
             con.row_factory = sqlite3.Row
             con.execute("PRAGMA trusted_schema=OFF")
             con.execute("PRAGMA secure_delete=ON")

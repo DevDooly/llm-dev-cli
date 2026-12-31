@@ -8,11 +8,11 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ## 설치 없이 시작하기
 
-| 환경 | v1.5.0 다운로드 | 실행 방법 |
+| 환경 | v1.5.1 다운로드 | 실행 방법 |
 | --- | --- | --- |
-| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
-| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
-| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
+| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.1/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
+| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.1/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
+| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.1/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
 
 1. 기본 브라우저가 열리면 **프로젝트 폴더 선택**을 누릅니다. 실행 파일을 프로젝트 안으로 옮길 필요가 없습니다.
 2. 운영체제의 폴더 선택 창에서 프로젝트 최상위 폴더를 엽니다. **개요**에 코드 진단과 체크리스트가 표시됩니다. 정적 진단은 초기화나 API 키 없이 실행됩니다.
@@ -23,7 +23,7 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ![프로젝트 폴더 선택과 최근 진단 시각, 오류와 경고 수, AI 설정 저장 여부](docs/images/project-picker.png)
 
-더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 진단·평가·모델 비교 이력과 저장한 연결은 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.5.0)를 확인하세요.
+더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 진단·평가·모델 비교 이력과 저장한 연결은 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.5.1)를 확인하세요.
 
 ## 같은 질문으로 모델 비교하기
 

@@ -3,6 +3,8 @@
 import json
 import os
 import sqlite3
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from unittest.mock import patch
@@ -37,6 +39,39 @@ class HistoryTests(ProjectTest):
 
     def compare(self, current, previous=""):
         return self.runs("compare", current=current, previous=previous)
+
+    def test_diagnosis_and_comparison_writes_queue_before_sqlite_timeout(self):
+        diag = diagnose(self.root)
+        self.assertTrue(library.record(self.root, "project", diag))
+        connect = sqlite3.connect
+        append = history.append
+        start = threading.Barrier(4, timeout=5)
+
+        def fast_timeout(db, *, timeout):
+            # Expose overlapping writers deterministically even on a fast disk.
+            return connect(db, timeout=0.005)
+
+        def slow_append(*args):
+            time.sleep(0.04)
+            return append(*args)
+
+        def store(index):
+            start.wait()
+            if index % 2:
+                return library.record_comparison(self.root, self.uid, {"stamp": index})
+            return library.record(self.root, "project", diag)
+
+        with (
+            patch.object(sqlite3, "connect", fast_timeout),
+            patch.object(history, "append", slow_append),
+            ThreadPoolExecutor(4) as pool,
+        ):
+            results = list(pool.map(store, range(12)))
+        self.assertTrue(all(results))
+        self.assertEqual(len(self.runs()["diagnosis"]), 7)
+        self.assertEqual(
+            {r["stamp"] for r in self.runs("comparisons")["items"]}, set(range(1, 12, 2))
+        )
 
     def test_open_refresh_and_explicit_diagnosis(self):
         self.write("private-filename.py", "eval(data)")
