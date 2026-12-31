@@ -182,7 +182,7 @@ llm-dev task de86fb4b36 --open
 
 항목을 선택하면 다시 진단한다. 폴더를 옮겼거나 같은 위치에 다시 만들었다면 **폴더 변경**에서 직접 열고 설정을 새로 저장한다. 휴지통 버튼으로 해당 프로젝트의 최근 항목, 진단·평가·모델 비교 이력, 저장한 질문과 모범 답변, 연결을 함께 삭제할 수 있다. 이 작업은 프로젝트의 문서나 진단 파일에 영향을 주지 않는다.
 
-프로젝트 경로, 이름, 최근 시각과 검사 집계, 사용자가 저장한 질문과 모범 답변 원문, 일괄 비교의 실제 답변과 채점 근거를 포함한 실행 이력, 키를 제외한 모델 연결 정보는 사용자별 `projects.sqlite3`에 보관한다. 위치는 Windows의 `%LOCALAPPDATA%\llm-dev`, Mac의 `~/Library/Application Support/llm-dev`, Linux의 `$XDG_STATE_HOME/llm-dev` 또는 `~/.local/state/llm-dev`다. `LLM_DEV_STATE_DIR`에 사용자 전용 절대 경로를 지정해 테스트 환경을 분리할 수 있다. 이 파일에는 API 키 원문이 없다. 키까지 지우려면 대시보드에서 먼저 연결을 삭제한다. 기록과 연결 정보는 외부 접속, 체험 화면, JSON·HTML 내보내기에 포함되지 않는다.
+프로젝트 경로, 이름, 최근 시각과 검사 집계, 사용자가 저장한 질문과 모범 답변 원문, 일괄 비교의 실제 답변과 채점 근거를 포함한 실행 이력, 키를 제외한 모델 연결 정보는 사용자별 `projects.sqlite3`에 보관한다. 위치는 Windows의 `%LOCALAPPDATA%\llm-dev`, Mac의 `~/Library/Application Support/llm-dev`, Linux의 `$XDG_STATE_HOME/llm-dev` 또는 `~/.local/state/llm-dev`다. `LLM_DEV_STATE_DIR`에 사용자 전용 절대 경로를 지정해 테스트 환경을 분리할 수 있다. 이 파일에는 API 키 원문이 없다. 키까지 지우려면 대시보드에서 먼저 연결을 삭제한다. 기록과 연결 정보는 외부 접속, 체험 화면, JSON·HTML 내보내기에 포함되지 않는다. [일괄 비교의 Excel·PDF 내보내기](model-comparison.md#excel과-pdf로-내보내기)는 선택한 기록의 원문을 포함할 수 있다.
 
 ```sh
 llm-dev view --choose --open --port 0

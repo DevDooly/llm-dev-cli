@@ -8,11 +8,11 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ## 설치 없이 시작하기
 
-| 환경 | v1.7.0 다운로드 | 실행 방법 |
+| 환경 | v1.8.0 다운로드 | 실행 방법 |
 | --- | --- | --- |
-| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.7.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
-| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.7.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
-| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.7.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
+| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.8.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
+| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.8.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
+| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.8.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
 
 1. 기본 브라우저가 열리면 **프로젝트 폴더 선택**을 누릅니다. 실행 파일을 프로젝트 안으로 옮길 필요가 없습니다.
 2. 운영체제의 폴더 선택 창에서 프로젝트 최상위 폴더를 엽니다. **개요**에 코드 진단과 체크리스트가 표시됩니다. 정적 진단은 초기화나 API 키 없이 실행됩니다.
@@ -23,7 +23,7 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ![프로젝트 폴더 선택과 최근 진단 시각, 오류와 경고 수, AI 설정 저장 여부](docs/images/project-picker.png)
 
-더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 저장한 질문과 모범 답변, 진단·평가·모델 비교 이력과 연결 정보는 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.7.0)를 확인하세요.
+더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 저장한 질문과 모범 답변, 진단·평가·모델 비교 이력과 연결 정보는 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.8.0)를 확인하세요.
 
 ## 저장한 질문으로 일괄 비교하기
 
@@ -42,6 +42,16 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 ![예시 모델 3개의 평균 품질, 평균 응답 시간, 총비용 변화 그래프](docs/images/batch-history.png)
 
 **질문별 답변과 채점 근거 저장**은 기본으로 켜져 있습니다. 실행 당시 질문과 모범 답변도 로컬 사용자 계정에 평문으로 남습니다. 민감한 자료라면 실행 전에 이 옵션을 끄세요. 이 경우와 v1.6.0의 기록은 집계만 비교할 수 있습니다. [보관과 삭제 방법](docs/model-comparison.md#이전-실행과-비교)을 확인하세요.
+
+## Excel과 PDF로 내보내기
+
+**모델 비교 → 비교 이력**에서 일괄 기록과 기준 실행을 고른 뒤 **Excel · PDF 내보내기**를 누르세요. 전체 문항 또는 선택한 질문 한 개를 내보낼 수 있습니다. 실행 직후에는 현재 결과만 저장할 수도 있습니다.
+
+- **Excel**은 비교 요약, 편집 가능한 그래프, 실행별 지표, 질문별 답변을 시트로 나눕니다.
+- **PDF 저장 · 인쇄**를 누르면 전용 인쇄 화면이 열립니다. 인쇄 대상에서 **PDF로 저장**을 선택하세요.
+- 원문 포함을 끄면 질문·모범 답변·실제 답변·채점 근거를 제외합니다. 파일을 만들 때 모델 호출과 서버 업로드가 없습니다.
+
+[보고서 예시와 내보내기 범위](docs/model-comparison.md#excel과-pdf로-내보내기)
 
 ## 같은 질문으로 모델 비교하기
 

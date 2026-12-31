@@ -1,0 +1,55 @@
+.br-options { display:grid; gap:4px; padding:15px; border-radius:12px; background:var(--soft); color:var(--body); margin-bottom:17px; font-size:13px; }
+.br-options strong { color:var(--ink); margin-bottom:3px; font-size:14px; }
+.br-options+.book-details { margin-bottom:7px; }
+.br-help { font-size:12px; margin:6px 12px; color:var(--muted); }
+#br-excel { background:var(--accent-soft); color:var(--accent); }
+#batch-report { display:none; }
+@page batch { size:A4 portrait; margin:14mm 13mm; }
+@media print {
+  body.printing-batch { background:#fff; padding:0; margin:0; min-width:0; }
+  body.printing-batch > :not(#batch-report) { display:none!important; }
+  #batch-report {
+    page:batch; display:block; color:#1c2c47; background:white; font-size:10pt;
+    line-height:1.5; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+  }
+  #batch-report .br-head,#batch-report .br-section {
+    display:flex; align-items:center; justify-content:space-between; gap:12pt;
+    color:#3446bd; font-size:9pt; break-after:avoid;
+  }
+  #batch-report .br-head { padding:6pt 0 8pt; border-bottom:1.5pt solid #4654cb; margin-bottom:12pt; }
+  #batch-report .br-head b { flex-shrink:0; letter-spacing:1pt; }
+  #batch-report .br-head span { color:#48566d; }
+  #batch-report h1 { font-size:20pt; line-height:1.3; margin:0 0 10pt; color:#142342; }
+  #batch-report h1 small { padding-left:8pt; font-size:11pt; color:#495aca; }
+  #batch-report h2 { font-size:13pt; color:#142342; margin:14pt 0 7pt; break-after:avoid; }
+  #batch-report h3 { font-size:11pt; color:#142342; margin:0; break-after:avoid; }
+  #batch-report p { margin:3pt 0 7pt; }
+  #batch-report .br-info { color:#445571; font-size:8.8pt; margin:2pt 0; }
+  #batch-report .br-info b { color:#1a2b49; margin-right:5pt; }
+  #batch-report .br-warning { background:#fff4e2; color:#754209; font-size:8.5pt; padding:4pt 7pt; }
+  #batch-report table { border-collapse:collapse; table-layout:fixed; font-size:8pt; width:100%; }
+  #batch-report th,#batch-report td { padding:6pt 3pt; border:0; border-bottom:.6pt solid #dee4ee; line-height:1.4; text-align:right; }
+  #batch-report th:first-child { text-align:left; width:20%; }
+  #batch-report thead th { background:#edf1fa; color:#314466; font-size:8pt; }
+  #batch-report .br-graph th { font-size:9pt; }
+  #batch-report .br-graph td { padding:6pt 4pt 6pt 10pt; }
+  #batch-report .br-graph td:nth-child(2) { width:22%; }
+  #batch-report .br-bar { display:flex; align-items:center; gap:4pt; font-size:8.5pt; font-weight:650; }
+  #batch-report .br-bar svg { flex:1; min-width:0; fill:#4352d5; background:#f2f5fa; border-radius:3pt; }
+  #batch-report .br-bar span { flex:0 0 52%; }
+  #batch-report td:nth-child(2) .br-bar span { flex-basis:30%; }
+  #batch-report .br-base { color:#5b6882; font-weight:500; margin-bottom:2pt; }
+  #batch-report .br-base svg { fill:#98a8c3; }
+  #batch-report .br-delta { margin-top:2pt; font-weight:650; color:#64738b; }
+  #batch-report .br-good { color:#067054; }
+  #batch-report .br-bad { color:#b63448; }
+  #batch-report .br-caption { color:#53617a; font-size:8pt; margin:7pt 0; }
+  #batch-report .br-question { break-before:page; }
+  #batch-report .br-question h2,#batch-report .br-question p { white-space:pre-wrap; }
+  #batch-report .br-question h2 { line-height:1.5; }
+  #batch-report .br-ref { padding:8pt 10pt; background:#f1f4ff; margin-bottom:5pt; }
+  #batch-report article { padding:12pt 0 6pt; border-bottom:1pt solid #d6deec; break-inside:avoid; }
+  #batch-report article.br-long { break-inside:auto; orphans:3; widows:3; }
+  #batch-report .br-question b { font-size:9pt; color:#3649bd; break-after:avoid; display:block; }
+  #batch-report .br-measure { font-size:8.5pt; margin:2pt 0 8pt; color:#556489; break-after:avoid; }
+}

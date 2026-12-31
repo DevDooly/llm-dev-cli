@@ -1,7 +1,7 @@
 "use strict";
 const { chromium } = require("playwright");
 const assert = require("node:assert/strict");
-const [live, saved, graded, editable, modelURL, launcher, restarted] = process.argv.slice(2);
+const [live, saved, graded, editable, modelURL, launcher, restarted, exportDir] = process.argv.slice(2);
 
 async function exerciseLauncher(page) {
   const choose = page.locator('[data-action="choose"]');
@@ -168,6 +168,39 @@ async function exerciseLauncher(page) {
   console.log("Recent projects, fresh server, saved-key diagnosis, grading, isolation, deletion and "+sizes.length*2+" extra layouts passed");
 }
 
+async function batchFiles(page,name,expected,details=true) {
+  async function menu() {
+    await page.click('[data-export-batch]:visible');
+    await page.locator("#br-excel").waitFor();
+    if (!details) await page.uncheck("#br-text");
+  }
+  await menu();
+  const pending=page.waitForEvent("download");
+  await page.click("#br-excel");
+  const file=await pending;
+  assert.match(file.suggestedFilename(),/^llm-dev-batch-\d+(-q\d+)?\.xlsx$/);
+  await file.saveAs(require("node:path").join(exportDir,name+".xlsx"));
+  await menu();
+  const title=await page.title();
+  await page.evaluate(()=>{window.print=()=>{};});
+  await page.click("#br-pdf");
+  assert.equal(await page.locator("#batch-report article").count(),expected);
+  const text=await page.locator("#batch-report").textContent();
+  assert(!text.includes("fixture-only-access") && !text.includes(modelURL));
+  assert.equal(text.includes("검증용 피드백"),details);
+  if (!details || name==="focus") assert(!text.includes("질문 A"));
+  assert.equal(await page.locator("#batch-report em").count(),0);
+  assert.equal(await page.locator("#batch-report .br-bar").count(),name==="live"?6:12);
+  const pdf=await page.pdf({preferCSSPageSize:true,printBackground:true});
+  assert.equal(pdf.toString("ascii",0,4),"%PDF");
+  await page.evaluate(()=>{
+    window.dispatchEvent(new Event("afterprint"));
+    delete window.print;
+  });
+  assert.equal(await page.title(),title);
+  assert.equal(await page.locator("#batch-report").count(),0);
+}
+
 async function exerciseModelComparison(page) {
   const widths = [320,375,390,470,471,535,640,700,760,800,900,901,1024,1201,1440];
   async function fits() {
@@ -247,7 +280,7 @@ async function exerciseModelComparison(page) {
   await page.click("#book-add");
   await page.click("#book-save");
   await page.locator("#book-error").waitFor();
-  await savePair("질문 A <em>제목</em>","모범 A · 5권");
+  await savePair("질문 A <em>제목</em>","=1+1 모범 A · 5권");
   await page.click("#book-add");
   await fits();
   await savePair("질문 B","모범 B · 수정 전");
@@ -278,6 +311,7 @@ async function exerciseModelComparison(page) {
   for (const input of await page.locator("#cmp-adjust input").all()) await input.fill("0");
   await page.click("#cmp-apply");
   assert.match(await page.innerText(".cmp-bill"),/예상 합계\s+\$0$/);
+  await batchFiles(page,"live",4);
   await page.click("#cmp-past");
   await page.locator("#cmp-record").waitFor();
   assert.match(await page.innerText("#cmp-archive"),/\$0\.0021382/);
@@ -297,6 +331,8 @@ async function exerciseModelComparison(page) {
   assert.equal(await page.locator(".trend-delta").count(),6);
   assert.match(await page.innerText(".trends"),/−\$0\.00048/);
   assert.equal(await page.locator(".trend-track rect").count(),12);
+  await batchFiles(page,"history",8);
+  await batchFiles(page,"summary",0,false);
   await fits();
   await page.click("#trend-review");
   await page.click("#trend-next");
@@ -304,6 +340,7 @@ async function exerciseModelComparison(page) {
   assert.equal(await page.locator(".trend-answers .cmp-reason").count(),4);
   assert.match(await page.innerText(".trend-prompt"),/모범 B · 5권/);
   assert.match(await page.innerText(".trend-answers"),/500권/);
+  await batchFiles(page,"focus",4);
   await fits();
   await page.click("#trend-back");
   await page.selectOption("#cmp-base","");

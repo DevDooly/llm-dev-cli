@@ -176,6 +176,9 @@ def dashboard(command, workspace, target, env):
         assert b"cmp-run" in fetch("/assets/compare.js")
         assert b"/assets/trends.js" in fetch("/")
         assert b"trend-scope" in fetch("/assets/trends.js")
+        assert b"batchWorkbook" in fetch("/assets/xlsx.js")
+        assert b"batchReport" in fetch("/assets/batch-export.js")
+        assert b"printing-batch" in fetch("/assets/batch-print.css")
         data = fetch("/api/snapshot")
         assert not data["edit_key"]
         ws = data["workspace"]

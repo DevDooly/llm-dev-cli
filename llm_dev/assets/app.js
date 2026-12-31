@@ -794,11 +794,14 @@ async function copy(text) {
 }
 function exportOptions() {
   if (!data) return;
+  const batch=[...document.querySelectorAll("[data-export-batch]")].find(button=>!button.closest("[hidden]"));
   showDialog("결과 내보내기",`
+    ${batch?`<button class="menu-btn" id="batch-menu" ${batch.disabled?"disabled":""}>${icon("download")} 일괄 비교 · Excel과 PDF${icon("right",16)}</button>`:""}
     <p class="explain">JSON에는 현재 프로젝트 요약만 포함됩니다. 인쇄할 때는 화면에 표시된 내용이 포함되니 공유 전에 확인하세요.</p>
     <button class="menu-btn" data-action="download">${icon("download")} JSON 요약 내려받기${icon("right",16)}</button>
     <button class="menu-btn" data-action="print">${icon("print")} 현재 화면 인쇄 · PDF 저장${icon("right",16)}</button>
     <h3>단일 HTML 보고서 만들기</h3>${commandRow("llm-dev report -o review.html")}`);
+  if (batch) $("batch-menu").onclick=()=>batch.click();
 }
 function download() {
   const report = {...data};

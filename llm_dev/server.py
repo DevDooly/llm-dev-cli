@@ -33,6 +33,9 @@ ASSETS = {
     "/assets/ai.js": ("ai.js", "text/javascript"),
     "/assets/compare.js": ("compare.js", "text/javascript"),
     "/assets/trends.js": ("trends.js", "text/javascript"),
+    "/assets/batch-export.js": ("batch-export.js", "text/javascript"),
+    "/assets/xlsx.js": ("xlsx.js", "text/javascript"),
+    "/assets/batch-print.css": ("batch-print.css", "text/css"),
     "/assets/history.js": ("history.js", "text/javascript"),
 }
 HISTORY_PATHS = {

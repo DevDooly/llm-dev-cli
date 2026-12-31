@@ -24,6 +24,7 @@ function mountBatchTrends(root,ctx) {
     <div class="trend-chart" aria-live="polite"></div>
     <div class="trend-controls">
       <div class="trend-actions">
+        ${batchReport.button}
         <button type="button" class="secondary" id="trend-back" hidden>이전</button>
         <button type="button" class="primary" id="trend-review" hidden></button>
         <button type="button" class="secondary" id="trend-next" hidden>다음</button>
@@ -119,6 +120,7 @@ function mountBatchTrends(root,ctx) {
     get(".trend-legend .before").hidden=!baseline;
     get(".trend-chart").innerHTML=`${warnings.length?`<p class="trend-warning">${warnings.join(" ")}</p>`:""}
       ${lines}<p class="ai-note">${baseline?"선택 − 기준 · 품질은 높을수록, 시간과 비용은 낮을수록 좋습니다. ":""}총비용은 생성과 채점 비용의 합계입니다. 일부 완료되거나 값이 없는 지표는 차이를 표시하지 않습니다.</p>`;
+    return warnings;
   }
 
   function detail(pairs,q,b) {
@@ -138,7 +140,12 @@ function mountBatchTrends(root,ctx) {
   function draw() {
     const q=currentCases[scope.value], b=match(q);
     const pairs=align().map(p=>({...p,now:measurements(run,p.i,q,!!q),old:measurements(baseline,p.j,b,!!q)}));
-    graph(pairs,q,b);
+    const warnings=graph(pairs,q,b);
+    const button=get("[data-export-batch]");
+    button.disabled=loading;
+    button.onclick=()=>batchReport.open(button,{
+      ...ctx,baseline,currentCases,baseCases,pairs,q,b,warnings,error
+    });
     summary.hidden=!!q;
     answers.hidden=!q;
     if (q) detail(pairs,q,b);

@@ -201,7 +201,11 @@ const webCompare = (() => {
       <section class="panel cmp-board">
         <div class="panel-title"><h2>${batch?"일괄 비교 결과":archived?"저장한 비교":"비교 결과"}<span class="count">${batch?run.case_count+"문항 × "+run.rows.length+"개 모델":ok+"/"+run.rows.length+"개 응답"}</span></h2>
           <span class="muted">${date(run.at)}</span></div>
-        ${batch?(!archived && run.id?`<div class="trend-link"><button type="button" class="secondary" data-batch-history>${icon("history",15)}이전 실행과 비교</button><span>${run.has_details?"질문별 답변과 채점 결과를 저장했습니다.":"집계만 저장했습니다. 질문별 답변은 지금만 볼 수 있습니다."}</span></div>`:""):archived?'<p class="ai-note">이력에서는 수치만 볼 수 있습니다. 질문과 답변, 채점 근거는 저장하지 않습니다.</p>':
+        ${batch?(!archived?`<div class="trend-link">
+          ${batchReport.button}
+          ${run.id?`<button type="button" class="secondary" data-batch-history>${icon("history",15)}이전 실행과 비교</button>
+          <span>${run.has_details?"질문별 답변과 채점 결과를 저장했습니다.":"집계만 저장했습니다. 질문별 답변은 지금만 볼 수 있습니다."}</span>`:""}
+        </div>`:""):archived?'<p class="ai-note">이력에서는 수치만 볼 수 있습니다. 질문과 답변, 채점 근거는 저장하지 않습니다.</p>':
           `<p class="cmp-ask">${esc(run.question)}</p>`}
         <div class="cmp-run-info">${extra} · 출력 한도 ${esc(run.limit)} 토큰${run.reference_used?" · 참고 정답 사용":""}</div>
         ${rates?`<div class="cmp-preview">현재 화면에만 변경 단가 적용 중 <button type="button" data-restore>원래 비용 보기</button></div>`:""}
@@ -223,6 +227,12 @@ const webCompare = (() => {
         </details>
       </section>
       ${archived?"":batch?caseBrowser(run):`<div class="cmp-answers"></div>`}</div>`;
+    if (batch && !archived) {
+      const button=root.querySelector("[data-export-batch]");
+      button.onclick=()=>batchReport.open(button,{
+        run:original,currentCases:original.cases,preview:Boolean(rates),value,date,spending,label
+      });
+    }
     function sortHeader([key,name]) {
       return `<th scope="col" aria-sort="none"><button type="button" data-sort="${key}">${name} ${icon("swap",14)}</button></th>`;
     }
@@ -937,7 +947,7 @@ const webCompare = (() => {
         $("cmp-trends").replaceChildren(root);
         summary.hidden=false;
         show(summary,run,true);
-        if (run.case_count) mountBatchTrends(root,{items,run,summary,requestHistory,model,answer,value,points,time,date,usd,spending,message});
+        if (run.case_count) mountBatchTrends(root,{items,run,summary,requestHistory,model,answer,value,points,time,date,usd,spending,message,label});
       };
       $("cmp-record").onchange=draw;
       function remove(all) {

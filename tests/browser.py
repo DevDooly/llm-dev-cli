@@ -4,9 +4,11 @@ import io
 import os
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from llm_dev.cli import main as cli
 from llm_dev.dashboard import export_report, seed_demo
@@ -14,6 +16,34 @@ from llm_dev.tasks import collect
 from tests.fixture_api import TOKEN, examples, model
 from tests.test_dashboard import running
 from tests.test_library import MemoryVault
+
+
+def verify_exports(folder):
+    for name, count in (("live", 4), ("history", 8), ("summary", 0), ("focus", 4)):
+        with ZipFile(folder / (name + ".xlsx")) as archive:
+            assert archive.testzip() is None
+            parts = {p: ET.fromstring(archive.read(p)) for p in archive.namelist()}
+        text = "".join(t for root in parts.values() for t in root.itertext())
+        assert TOKEN not in text and "127.0.0.1" not in text
+        assert text.count("검증용 피드백") == count
+        assert ("질문 A" in text) == (name in ("live", "history"))
+        details = parts.get("xl/worksheets/sheet4.xml")
+        assert (details is not None) == bool(count)
+        if details is not None:
+            assert not details.findall(".//{*}f")
+            assert len(details.findall(".//{*}row")) == count + 3
+        if name in ("live", "history"):
+            assert "=1+1 모범 A" in text and "<em>제목</em>" in text
+        summary = parts["xl/worksheets/sheet1.xml"]
+        assert len(summary.findall(".//{*}f")) == (0 if name == "live" else 6)
+        for i in range(1, 4):
+            chart = parts[f"xl/charts/chart{i}.xml"]
+            series = chart.findall(".//{*}ser")
+            assert len(series) == (1 if name == "live" else 2)
+            assert all(len(s.findall(".//{*}val//{*}pt")) == 2 for s in series)
+            assert all("비교 요약" in (f.text or "") for f in chart.findall(".//{*}f"))
+        if name == "history":
+            assert any(c.text == "-0.00048" for c in summary.findall(".//{*}v"))
 
 
 def main():
@@ -71,10 +101,12 @@ def main():
                     options[-1],
                     f"http://127.0.0.1:{launcher.server_port}/",
                     f"http://127.0.0.1:{restarted.server_port}/",
+                    temp,
                 ],
                 check=True,
                 timeout=120,
             )
+            verify_exports(Path(temp))
             assert choose.call_count == 4
             # Each batch resolves two targets and a separate judge once. History is local.
             assert len(store.reads) == 14 and not store.keys
