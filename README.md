@@ -8,21 +8,32 @@ LLM 프로젝트에 필요한 개발 가이드와 실행 가능한 API를 만들
 
 ## 설치 없이 시작하기
 
-| 환경 | v1.4.0 다운로드 | 실행 방법 |
+| 환경 | v1.5.0 다운로드 | 실행 방법 |
 | --- | --- | --- |
-| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.4.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
-| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.4.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
-| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.4.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
+| Windows x64 | [llm-dev.exe](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.0/llm-dev.exe) | 파일을 더블클릭합니다. PowerShell에서도 같은 파일로 CLI 명령을 실행할 수 있습니다. |
+| Mac (Apple Silicon) | [llm-dev.app 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.0/llm-dev-macos-arm64.zip) | ZIP을 풀고 Finder에서 `llm-dev.app`을 더블클릭합니다. |
+| Mac 터미널 (Apple Silicon) | [CLI 압축본](https://github.com/DevDooly/llm-dev-cli/releases/download/v1.5.0/llm-dev-macos-arm64.tar.gz) | `tar -xzf llm-dev-macos-arm64.tar.gz`로 푼 뒤 `./llm-dev --help`를 실행합니다. |
 
 1. 기본 브라우저가 열리면 **프로젝트 폴더 선택**을 누릅니다. 실행 파일을 프로젝트 안으로 옮길 필요가 없습니다.
 2. 운영체제의 폴더 선택 창에서 프로젝트 최상위 폴더를 엽니다. **개요**에 코드 진단과 체크리스트가 표시됩니다. 정적 진단은 초기화나 API 키 없이 실행됩니다.
 3. **진단**에서 문제 위치를 확인하거나 **AI 실행**에서 모델을 연결해 개선 제안과 답변 품질 점수를 확인하세요.
 4. 다음부터는 시작 화면의 **최근 진단한 프로젝트**나 이름 옆의 **최근 프로젝트**에서 선택하면 다시 진단합니다. 다른 폴더는 **폴더 변경**으로 엽니다.
 5. **이력**에서 **프로젝트 진단** 또는 **답변 평가**를 고르면 이전 실행과 비교할 수 있습니다.
+6. **모델 비교**에서 같은 질문에 대한 여러 모델의 답변 품질, 응답 시간과 예상 비용을 비교하세요.
 
 ![프로젝트 폴더 선택과 최근 진단 시각, 오류와 경고 수, AI 설정 저장 여부](docs/images/project-picker.png)
 
-더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 진단·평가 이력과 저장한 연결은 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.4.0)를 확인하세요.
+더블클릭으로 시작하면 프로젝트 파일은 읽기 전용입니다. 진단·평가·모델 비교 이력과 저장한 연결은 이 컴퓨터의 사용자 계정에만 남습니다. [기록 관리와 삭제 방법](docs/cli.md#최근-프로젝트)을 확인하세요. Windows 파일에는 코드 서명이 없고 Mac 앱은 임시 서명으로 빌드해 Apple 공증을 받지 않았습니다. [릴리스와 SHA256SUMS](https://github.com/DevDooly/llm-dev-cli/releases/tag/v1.5.0)를 확인하세요.
+
+## 같은 질문으로 모델 비교하기
+
+1. 프로젝트를 열고 **모델 비교 → 목록 불러오기**에서 답변을 생성할 모델 2~6개를 선택합니다. **다른 연결 추가**로 OpenAI, Claude, Gemini, 로컬 Ollama와 OpenAI 호환 사내 모델을 함께 쓸 수 있습니다.
+2. 질문을 입력하고 **공통 채점 모델**을 고릅니다. 참고 정답은 채점할 때만 사용합니다. 모델별 단가와 전송 대상을 확인한 뒤 **비교 실행**을 누르세요. 생성과 채점 모두 요금이 발생할 수 있습니다.
+3. **품질**, **응답 시간**, **생성 비용**을 눌러 정렬하고 아래의 실제 답변과 채점 근거를 비교하세요. **비교 이력**에서 프로젝트별 최근 100회의 측정값을 다시 볼 수 있습니다.
+
+![설명용 도서관 모델 두 개의 답변, 품질 점수, 응답 속도와 예상 비용을 비교한 대시보드](docs/images/model-comparison.png)
+
+화면의 모델과 단가는 설명용입니다. 과금 정보가 부족하면 **미확인**으로 표시합니다. 사용량이 있으면 **단가로 다시 계산**으로 모델 호출 없이 비용을 검토할 수 있습니다. [채점 방식과 비용 계산 기준](docs/model-comparison.md)을 확인하세요.
 
 ## 먼저 체험하기
 

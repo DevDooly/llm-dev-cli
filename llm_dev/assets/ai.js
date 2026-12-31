@@ -442,6 +442,7 @@ const webAI = (() => {
   }
   async function run(op) {
     if (active || writing) return;
+    if (webCompare.busy()) return notify("모델 비교를 마치거나 중단한 뒤 실행하세요.");
     const setup = op === "models" || op === "check";
     const area = setup ? "connection" : "run";
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
@@ -548,6 +549,6 @@ const webAI = (() => {
     }
     if (active) stop(true);
   });
-  return {body, mount, update, forget:restoreProfile, busy: () => Boolean(active || writing),
+  return {body, mount, update, providers, post, forget:restoreProfile, busy: () => Boolean(active || writing || webCompare.busy()),
     reset: () => { result = null; profile = null; }};
 })();

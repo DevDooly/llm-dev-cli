@@ -17,6 +17,7 @@
 | `web_ai.py`, `assets/ai.js` | 루프백 전용 모델 목록 조회, 요청 검증, 작업 진행률과 중단, 진단과 평가 |
 | `library.py`, `vault.py` | 최근 프로젝트, 연결 프로필과 OS 자격 증명 관리 |
 | `history.py`, `assets/history.js` | 진단·평가 실행 이력, 사례와 채점 조건 비교, 로컬 조회와 삭제 |
+| `comparison.py`, `metering.py`, `assets/compare.js`, `assets/compare.css` | 같은 질문으로 답변 순차 생성, 공통 채점, 토큰·비용 집계 및 [비교 화면](model-comparison.md) |
 
 실행 진입점은 `llm_dev.cli:main`이다. 대화형 메뉴도 선택을 CLI 인자로 변환해 같은 함수를 사용한다. 최근 프로젝트와 실행 이력은 표준 라이브러리 SQLite를 사용한다. 테스트는 `LLM_DEV_STATE_DIR`을 임시 경로로 지정해 사용자의 실제 데이터와 분리한다. 프로젝트 설정과 평가 사례는 저장소에서 검토할 수 있다. 백업과 개인 평가 기준은 프로젝트의 `.llm-dev/`에 남는다.
 

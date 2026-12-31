@@ -28,12 +28,23 @@ from .web_ai import MAX_BODY, WebAI, capabilities
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/assets/app.css": ("app.css", "text/css"),
+    "/assets/compare.css": ("compare.css", "text/css"),
     "/assets/app.js": ("app.js", "text/javascript"),
     "/assets/ai.js": ("ai.js", "text/javascript"),
+    "/assets/compare.js": ("compare.js", "text/javascript"),
     "/assets/history.js": ("history.js", "text/javascript"),
 }
 HISTORY_PATHS = {
-    "/api/history/" + action for action in ("list", "compare", "delete", "diagnose", "evaluate")
+    "/api/history/" + action
+    for action in (
+        "list",
+        "compare",
+        "delete",
+        "diagnose",
+        "evaluate",
+        "comparisons",
+        "remove-comparison",
+    )
 }
 AI_PATHS = ("/api/ai", "/api/ai/status", "/api/ai/cancel")
 SELECT = "/api/project/select"
@@ -152,6 +163,7 @@ class Dashboard(ThreadingHTTPServer):
             "/api/ai/cancel",
             "/api/history/list",
             "/api/history/compare",
+            "/api/history/comparisons",
             PING,
         ):
             yield
@@ -383,7 +395,12 @@ class Handler(BaseHTTPRequestHandler):
             if (
                 not 1
                 <= length
-                <= (MAX_BODY if self.path in ("/api/ai", PROFILE, "/api/history/delete") else 1024)
+                <= (
+                    MAX_BODY
+                    if self.path
+                    in ("/api/ai", PROFILE, "/api/history/delete", "/api/history/remove-comparison")
+                    else 1024
+                )
                 or len(self.headers.get_all("Content-Length", [])) != 1
                 or self.headers.get_content_type() != "application/json"
                 or "Transfer-Encoding" in self.headers
@@ -449,7 +466,12 @@ class Handler(BaseHTTPRequestHandler):
             self.server.history_error = False
             return self._json(200, {"profile": profile})
         if self.path in AI_PATHS and self.server.ai:
-            if self.path == "/api/ai" and self.server.workspace_key and "saved_key" in data:
+            if (
+                self.path == "/api/ai"
+                and self.server.workspace_key
+                and "saved_key" in data
+                and data.get("op") != "compare"
+            ):
                 data = library.authorize(root, data)
             result = self.server.ai.handle(
                 root, self.path, data, editable=bool(self.server.edit_key)

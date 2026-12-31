@@ -100,6 +100,8 @@ function navigation() {
   }
   if (!offline && data?.ai) routes.ai = ["AI 실행", "spark"];
   else delete routes.ai;
+  if (!offline && data?.ai && data?.workspace) routes.compare = ["모델 비교", "swap"];
+  else delete routes.compare;
   if (!offline && data?.workspace) routes.history = ["이력", "history"];
   else delete routes.history;
   const {page} = current();
@@ -196,7 +198,7 @@ function confirmForget(button) {
   const {id,revision} = button.dataset;
   const item = data.workspace.recent.find(row => row.id === id && row.revision === revision);
   if (!item) return;
-  showDialog("목록에서 삭제할까요?", `<p class="explain"><strong>${esc(item.name)}</strong>의 모든 진단·평가 이력${revision ?
+  showDialog("목록에서 삭제할까요?", `<p class="explain"><strong>${esc(item.name)}</strong>의 모든 진단·평가·모델 비교 이력${revision ?
     "과 저장한 AI 설정 및 모델 API 키를" : "을"} 이 컴퓨터에서 삭제합니다. 프로젝트 파일은 그대로 유지됩니다.</p>
     <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
       <button class="primary danger" id="forget-project">삭제하기</button></div>`);
@@ -210,6 +212,8 @@ function confirmForget(button) {
       if (id === data.workspace.current_id) {
         data.workspace.profile = null;
         webAI.forget();
+        webCompare.reset();
+        if ($("compare-form")) render();
       }
       data.workspace.recent = data.workspace.recent.filter(row => row.id !== id);
       if (!data.project) welcome();
@@ -268,6 +272,7 @@ function clearProject() {
   visibleDoc = null;
   cachedDocs.clear();
   webAI.reset();
+  webCompare.reset();
   modal.close();
   modal.replaceChildren();
   main.replaceChildren();
@@ -306,7 +311,7 @@ async function chooseProject(button, id = "") {
 function confirmQuit() {
   if (webAI.busy() || switching || saving) return notify("진행 중인 작업을 마친 뒤 종료하세요.");
   showDialog("대시보드를 종료할까요?", `
-    <p class="explain">로컬 서버를 종료하고 저장하지 않은 키, 직접 입력한 질문과 답변, 채점 사유를 지웁니다. 저장된 연결과 진단·평가 이력은 이 컴퓨터에 남습니다.</p>
+    <p class="explain">로컬 서버를 종료하고 저장하지 않은 키, 질문과 답변, 채점 사유를 지웁니다. 저장된 연결과 진단·평가·모델 비교 이력은 이 컴퓨터에 남습니다.</p>
     <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
       <button class="primary" data-action="shutdown">${icon("power",16)}종료하기</button></div>`);
 }
@@ -571,6 +576,7 @@ function scoreCells(e, row) {
 function evaluationPage() {
   const e = data.evaluation;
   const run = data.ai ? `<div class="run-links">${data.workspace ? more("history?kind=evaluation","평가 이력 비교") : ""}
+    ${data.workspace ? more("compare","여러 모델 비교") : ""}
     <a class="secondary run-ai" href="#ai?mode=judge">${icon("spark",16)}AI 답변 평가</a></div>` : "";
   if (!e) return `<section class="panel full">${run}${noEvaluation()}</section>`;
   const selected = current().params.get("case");
@@ -721,11 +727,12 @@ function render(scroll = false) {
   if (!data.project) return welcome();
   const {page,params} = current();
   document.title = `${data.project.name} · ${routes[page][0]} · llm-dev`;
-  const body = page === "ai" ? webAI.body() : page === "history" ? webHistory.body() :
+  const body = page === "ai" ? webAI.body() : page === "compare" ? webCompare.body() : page === "history" ? webHistory.body() :
     {overview,checks:diagnostics,tasks:tasksPage,evaluation:evaluationPage,docs:docsPage}[page]();
   const warnings = data.checklist.notices.map(n=>`<div class="info-line">${icon("warning",16)}${esc(n)}</div>`).join("");
   main.innerHTML = heading() + warnings + body;
   if (page === "ai") webAI.mount(params.get("mode"));
+  if (page === "compare") webCompare.mount(params);
   if (page === "history") webHistory.mount(params);
   $("footer").innerHTML = `<span>llm-dev <code>v${esc(data.version)}</code></span>
     <span>${offline ? "오프라인 보고서" : data.project.demo ? "임시 프로젝트 · 종료 시 초기화" : data.edit_key ? "로컬 · 체크리스트 수정과 AI 결과 저장 가능" : data.ai ? "로컬 · 프로젝트 파일 읽기 전용" : "읽기 전용"}</span>`;
@@ -864,7 +871,7 @@ async function refresh(manual = false) {
     const first = !data;
     if (!first && next.workspace?.session !== data.workspace?.session) return reopenProject();
     const changed = first || fingerprint(data) !== fingerprint(next);
-    const keepForm = $("ai-form") && next.ai && next.ai.session === data?.ai?.session;
+    const keepForm = ($("ai-form") || $("compare-form")) && next.ai && next.ai.session === data?.ai?.session;
     data = next;
     lastUpdate = Date.now();
     failures = 0;
@@ -875,7 +882,8 @@ async function refresh(manual = false) {
       render();
       for (const id of open) if ($(id)) $(id).open = true;
     } else {
-      if (keepForm) webAI.update();
+      if (keepForm && $("ai-form")) webAI.update();
+      if (keepForm && $("compare-form")) webCompare.update();
       const currentTime = main.querySelector(".updated");
       if (currentTime) {
         const replacement = document.createElement("div");

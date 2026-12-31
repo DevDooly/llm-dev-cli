@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -85,8 +86,19 @@ def model():
             ):
                 self.send_error(401)
                 return
-            payload = json.loads(data["messages"][-1]["content"])
-            if "issues" in payload:
+            raw = data["messages"][-1]["content"]
+            generating = data["messages"][0]["content"].startswith("Answer the user's question")
+            payload = {} if generating else json.loads(raw)
+            if generating:
+                if data["model"] == "fail":
+                    self.send_error(429, TOKEN)
+                    return
+                if data["model"] == "alt":
+                    time.sleep(0.08)
+                    result = "한 사람당 500권입니다."
+                else:
+                    result = "최대 5권입니다.\n<em>테스트</em> " + TOKEN
+            elif "issues" in payload:
                 result = {
                     "summary": "검토 완료 <b>untrusted</b>",
                     "actions": [
@@ -108,7 +120,17 @@ def model():
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(
-                json.dumps({"choices": [{"message": {"content": json.dumps(result)}}]}).encode()
+                json.dumps(
+                    {
+                        "choices": [
+                            {"message": {"content": result if generating else json.dumps(result)}}
+                        ],
+                        "usage": {
+                            "prompt_tokens": 48 if generating else 360,
+                            "completion_tokens": 22 if data["model"] == "alt" else 18,
+                        },
+                    }
+                ).encode()
             )
 
     with TCPServer(("127.0.0.1", 0), Handler) as server:

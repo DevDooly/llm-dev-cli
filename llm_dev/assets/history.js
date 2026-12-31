@@ -182,6 +182,7 @@ const webHistory = (() => {
           `<a href="#history?kind=${key}" ${key===kind?'aria-current="page"':""}>${icon(key==="diagnosis"?"pulse":"chart",17)}
             ${name}<span>${index[key].length}</span></a>`).join("")}</div>
         <div class="run-links">
+          <a class="secondary" href="#compare?history">${icon("swap",15)}모델 비교 이력</a>
           ${diagnostic || rating ? `<button class="secondary" id="run-capture">${icon(diagnostic?"reload":"file",16)}
             ${diagnostic?"다시 진단":"응답 파일 평가"}</button>` : ""}
           <a class="primary" href="#ai?mode=${diagnostic?"review":"judge"}">${icon("spark",16)}${diagnostic?"AI 진단":"AI 답변 평가"}</a>

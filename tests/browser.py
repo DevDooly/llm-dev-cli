@@ -76,7 +76,7 @@ def main():
                 timeout=120,
             )
             assert choose.call_count == 4
-            assert len(store.reads) == 2 and not store.keys
+            assert len(store.reads) == 8 and not store.keys
             assert not (selected / ".llm-dev").exists()
             assert hits == [
                 "models",
@@ -97,6 +97,13 @@ def main():
                 "internal",
                 "internal",
                 "internal",
+                "models",
+                "internal",
+                "alt",
+                "grader",
+                "grader",
+                "internal",
+                "alt",
             ]
         final = collect(root).summary()
         assert previous["done"] == final["done"], (

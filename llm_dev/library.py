@@ -71,6 +71,12 @@ def _database(*, write: bool = False) -> Iterator[sqlite3.Connection]:
                     slot TEXT NOT NULL DEFAULT '')"""
             )
             history.initialize(con)
+            # Keep v1.4 readers compatible. They only know two kinds of rows in runs.
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS comparisons (
+                    id TEXT PRIMARY KEY, project TEXT NOT NULL, summary TEXT NOT NULL)"""
+            )
+            con.execute("CREATE INDEX IF NOT EXISTS comparisons_project ON comparisons(project)")
             if write:
                 con.execute("BEGIN IMMEDIATE")
             yield con
@@ -145,11 +151,56 @@ def record(
         return {}
 
 
+def record_comparison(root: Path, uid: str, summary: dict) -> str | None:
+    """Only the allowlisted comparison metrics go into local history."""
+    try:
+        if identity(root) != uid:
+            return None
+        key = secrets.token_hex(16)
+        with _database(write=True) as con:
+            con.execute(
+                "INSERT INTO comparisons(id,project,summary) VALUES(?,?,?)",
+                (key, uid, as_json(summary, compact=True)),
+            )
+            con.execute(
+                """DELETE FROM comparisons WHERE rowid IN (
+                    SELECT rowid FROM comparisons WHERE project=? ORDER BY rowid DESC LIMIT -1 OFFSET ?
+                )""",
+                (uid, history.LIMIT),
+            )
+        return key
+    except ProjectError:
+        return None
+
+
 def runs(root: Path, action: str, data: dict) -> dict:
     uid = identity(root)
     if data.get("project") != uid:
         raise Conflict(history.STALE)
-    with _database(write=action == "delete") as con:
+    with _database(write=action in ("delete", "remove-comparison")) as con:
+        if action == "comparisons" and set(data) == {"project"}:
+            rows = con.execute(
+                "SELECT id,summary FROM comparisons WHERE project=? ORDER BY rowid DESC LIMIT ?",
+                (uid, history.LIMIT),
+            )
+            return {
+                "limit": history.LIMIT,
+                "items": [
+                    {**parse_object(row["summary"], "모델 비교 이력"), "id": row["id"]}
+                    for row in rows
+                ],
+            }
+        if action == "remove-comparison" and set(data) == {"project", "ids"}:
+            history.validate_ids(data["ids"])
+            for key in data["ids"]:
+                if (
+                    con.execute(
+                        "DELETE FROM comparisons WHERE project=? AND id=?", (uid, key)
+                    ).rowcount
+                    != 1
+                ):
+                    raise Conflict(history.STALE)
+            return {"removed": True}
         if action == "list" and set(data) == {"project"}:
             index = history.listing(con, uid)
             if index["evaluation"] and (baseline := history.baseline(root, uid)):
@@ -305,6 +356,7 @@ def forget(uid: str, revision: str) -> None:
         _check_revision(row, revision)
         con.execute("DELETE FROM projects WHERE id=?", (uid,))
         con.execute("DELETE FROM runs WHERE project=?", (uid,))
+        con.execute("DELETE FROM comparisons WHERE project=?", (uid,))
         _drop_key(row)
 
 

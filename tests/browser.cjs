@@ -144,6 +144,8 @@ async function exerciseLauncher(page) {
     await page.locator('#ai-form[aria-busy="false"]').waitFor();
   }
   assert.match(await page.innerText("#ai-result"),/검증용 피드백/);
+  await exerciseModelComparison(page);
+  await page.click('nav a[href="#ai"]');
   await page.click("#ai-delete-profile");
   await page.click("#ai-confirm-profile");
   await page.locator('#ai-form[aria-busy="false"]').waitFor();
@@ -164,6 +166,109 @@ async function exerciseLauncher(page) {
   await page.click('[data-action="recent"]');
   assert.equal(await page.locator("dialog .recent-current").count(),0);
   console.log("Recent projects, fresh server, saved-key diagnosis, grading, isolation, deletion and 44 extra layouts passed");
+}
+
+async function exerciseModelComparison(page) {
+  const widths = [320,375,390,470,471,535,640,700,760,800,900,901,1024,1201,1440];
+  async function fits() {
+    for (const width of widths) {
+      await page.setViewportSize({width,height:840});
+      const ok = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+        [...document.querySelectorAll(".navrow,#tabs,.cmp-board,.cmp-table,.cmp-lead,.cmp-answer,.cmp-columns,.cmp-rate,.cmp-connect,.cmp-prompt,.cmp-records")].
+          every(el=>el.scrollWidth<=el.clientWidth+1));
+      assert.ok(ok,"Comparison overflow at "+width);
+    }
+  }
+  async function send() {
+    const pending=page.waitForResponse(r=>r.url().endsWith("/api/ai"));
+    await page.click("#cmp-run");
+    const res=await pending;
+    assert.equal(res.status(),200);
+    assert(!(await res.text()).includes("fixture-only-access"));
+    await page.locator('#cmp-config[aria-busy="false"]').waitFor({state:"attached"});
+    await page.locator(".cmp-answer").first().waitFor();
+    return res.request().postDataJSON();
+  }
+  await page.click('nav a[href="#compare"]');
+  await page.locator("#cmp-1-provider").waitFor();
+  assert.equal(await page.inputValue("#cmp-1-provider"),"compatible");
+  assert(await page.isChecked('[data-field="saved"]'));
+  assert(await page.isDisabled("#cmp-run"));
+  await page.click('[data-act="list"]');
+  await page.check('[data-part="choices"] input[value="alt"]');
+  await page.fill("#cmp-1-model","grader");
+  await page.press("#cmp-1-model","Enter");
+  await page.selectOption("#cmp-judge",{index:2});
+  await page.check("#cmp-solo");
+  await page.fill("#cmp-question","개인 질문 · 몇 권까지인가요?");
+  await page.fill("#cmp-reference","비공개 참고 정답 · 5권");
+  await page.click("#cmp-rates summary");
+  let i=0;
+  for (const rate of ["1.25","10","0.2","1.25","1","2"]) await page.locator("[data-rate]").nth(i++).fill(rate);
+  assert.match(await page.innerText("#cmp-notice"),/최대 4회 호출/);
+  await fits();
+  const data=await send();
+  assert.deepEqual(data.models.map(m=>m.model),["internal","alt"]);
+  assert.equal(data.judge.model,"grader");
+  for (const cfg of [...data.models,data.judge]) assert.ok(cfg.saved_key && !cfg.key);
+  assert.equal(await page.locator(".cmp-answer").count(),2);
+  assert.equal(await page.locator(".cmp-answer em").count(),0);
+  assert.match(await page.innerText("#cmp-output"),/<em>테스트/);
+  assert.match(await page.innerText(".cmp-quality"),/5\.00 \/ 5/);
+  assert.match(await page.innerText(".cmp-cost"),/\$0\.0000371/);
+  assert.match(await page.innerText(".cmp-bill"),/\$0\.0010691/);
+  await page.click("[data-reprice]");
+  await page.locator("#cmp-adjust input").nth(0).fill("0");
+  await page.click("#cmp-apply");
+  await page.locator("#cmp-adjust-error").waitFor();
+  await page.locator("#cmp-adjust input").nth(1).fill("0");
+  await page.locator("#cmp-adjust input").nth(4).fill("0");
+  await page.locator("#cmp-adjust input").nth(5).fill("0");
+  await page.click("#cmp-apply");
+  assert.match(await page.innerText(".cmp-bill"),/예상 합계\s+\$0\.0000371/);
+  await page.click("[data-restore]");
+  assert.match(await page.innerText(".cmp-bill"),/\$0\.0010691/);
+  assert.match(await page.innerText(".cmp-table"),/3\.67/);
+  await page.click('[data-sort="cost"]');
+  assert.match(await page.locator(".cmp-answer").first().innerText(),/500권/);
+  await page.click('[data-sort="quality"]');
+  assert.match(await page.locator(".cmp-answer").first().innerText(),/최대 5권/);
+  await fits();
+  await page.click("#cmp-setup");
+  await page.selectOption("#cmp-judge","off");
+  await page.click('button[aria-label="grader 제외"]');
+  await page.click("#cmp-more");
+  await page.selectOption("#cmp-2-provider","compatible");
+  await page.fill("#cmp-2-base",modelURL+"/");
+  await page.fill("#cmp-2-key","fixture-only-access");
+  await page.fill("#cmp-2-model","fail");
+  await page.press("#cmp-2-model","Enter");
+  const partial=await send();
+  assert.equal(partial.judge,null);
+  assert.equal(partial.reference,"");
+  assert.equal(partial.models.length,3);
+  assert.equal(await page.inputValue("#cmp-2-key"),"");
+  assert.match(await page.innerText("#cmp-output"),/HTTP 429/);
+  assert.match(await page.innerText(".cmp-bill"),/1건 미확인/);
+  const persisted=JSON.stringify(await page.context().storageState());
+  for (const term of ["fixture-only-access","개인 질문","비공개 참고","검증용 피드백"]) assert(!persisted.includes(term));
+  await page.reload();
+  await page.click("#cmp-past");
+  await page.waitForSelector("#cmp-record");
+  assert.equal(await page.locator("#cmp-record option").count(),2);
+  await page.selectOption("#cmp-record",{index:1});
+  const archive=await page.innerText("#cmp-archive");
+  assert.match(archive,/3\.67/);
+  assert.match(archive,/\$0\.0010691/);
+  for (const term of ["개인 질문","비공개 참고","검증용 피드백","500권","fixture-only-access",modelURL]) assert(!archive.includes(term));
+  await fits();
+  await page.click("#cmp-delete");
+  await page.click("#cmp-confirm-delete");
+  await page.waitForFunction(()=>document.querySelectorAll("#cmp-record option").length===1);
+  await page.click("#cmp-delete-all");
+  await page.click("#cmp-confirm-delete");
+  await page.getByText("아직 모델 비교 이력이 없습니다").waitFor();
+  console.log("Multi-model answers, separate judge, prices, sorting, partial failure, history, privacy and "+widths.length*3+" layouts passed");
 }
 
 async function exerciseHistory(page, service) {
@@ -400,6 +505,7 @@ async function run() {
     assert.equal(await page.locator(".check-toggle").count(), 0, "report must be read-only");
     assert.equal(await page.locator('nav a[href="#ai"]').count(),0);
     assert.equal(await page.locator('nav a[href="#history"]').count(),0);
+    assert.equal(await page.locator('nav a[href="#compare"]').count(),0);
     assert.equal(await page.locator('[data-action="choose"],[data-action="quit"]').count(),0);
     if (process.env.DASHBOARD_CAPTURE) {
       await page.evaluate(() => document.fonts.ready);

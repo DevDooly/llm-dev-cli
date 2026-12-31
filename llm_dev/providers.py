@@ -15,6 +15,7 @@ from urllib.parse import quote, urlsplit
 
 from .files import ProjectError, as_json, decode, parse_object
 from .inspection import redact
+from .metering import Usage
 
 PROVIDERS = ("ollama", "openai", "anthropic", "gemini", "compatible")
 DEFAULTS = {
@@ -39,10 +40,15 @@ PRIVATE = re.compile(
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
 
 
-def sanitize(value: str, secret: str = "") -> str:
+def sanitize(value: str, secret: str = "", *, multiline: bool = False) -> str:
     if secret:
         value = value.replace(secret, "[redacted]")
-    return CONTROL.sub(" ", PRIVATE.sub("[redacted]", redact(value))).strip()
+    clean = PRIVATE.sub("[redacted]", redact(value))
+    if multiline:
+        return "\n".join(
+            CONTROL.sub(" ", line.expandtabs(4)) for line in clean.splitlines()
+        ).strip()
+    return CONTROL.sub(" ", clean).strip()
 
 
 def valid_model(name: object) -> bool:
@@ -170,6 +176,7 @@ class Client:
     secret: str = field(default="", repr=False)
     ca_file: str | None = field(default=None, repr=False)
     auth: str = "bearer"
+    last_usage: Usage = field(default_factory=Usage, init=False, repr=False, compare=False)
 
     @classmethod
     def connect(
@@ -373,8 +380,11 @@ class Client:
             if conn is not None:
                 conn.close()
 
-    def complete(self, system: str, data: dict, *, limit: int = 1200) -> dict:
-        user = as_json(data, compact=True)
+    def generate(
+        self, system: str, user: str, *, limit: int = 1200, structured: bool = False
+    ) -> str:
+        """Non-streaming answer. Keep usage even for incomplete or malformed responses."""
+        self.last_usage = Usage()
         if len(user.encode()) > 32 * 1024:
             raise ProjectError(
                 "모델에 보낼 한 사례가 32 KiB를 초과했습니다. 사례의 길이를 줄이세요."
@@ -390,9 +400,14 @@ class Client:
                         "input": user,
                         "store": False,
                         "max_output_tokens": limit,
-                        "text": {"format": {"type": "json_object"}},
+                        **({"text": {"format": {"type": "json_object"}}} if structured else {}),
                     },
                 )
+                self.last_usage = Usage.read(self.provider, result)
+                if result.get("status") == "incomplete":
+                    raise ProjectError(
+                        "답변이 끝나기 전에 중단됐습니다. 출력 한도와 모델 설정을 확인하세요."
+                    )
                 if result.get("status") != "completed":
                     raise ValueError
                 text = "".join(
@@ -412,6 +427,11 @@ class Client:
                         "messages": messages[1:],
                     },
                 )
+                self.last_usage = Usage.read(self.provider, result)
+                if result.get("stop_reason") == "max_tokens":
+                    raise ProjectError(
+                        "답변이 출력 한도에 도달했습니다. 한도를 높이거나 질문을 줄이세요."
+                    )
                 text = "".join(p["text"] for p in result["content"] if p.get("type") == "text")
             elif self.provider == "gemini":
                 result = self._request(
@@ -420,11 +440,16 @@ class Client:
                         "systemInstruction": {"parts": [{"text": system}]},
                         "contents": [{"role": "user", "parts": [{"text": user}]}],
                         "generationConfig": {
-                            "responseMimeType": "application/json",
+                            **({"responseMimeType": "application/json"} if structured else {}),
                             "maxOutputTokens": limit,
                         },
                     },
                 )
+                self.last_usage = Usage.read(self.provider, result)
+                if result["candidates"][0].get("finishReason") == "MAX_TOKENS":
+                    raise ProjectError(
+                        "답변이 출력 한도에 도달했습니다. 한도를 높이거나 질문을 줄이세요."
+                    )
                 text = "".join(
                     p["text"]
                     for p in result["candidates"][0]["content"]["parts"]
@@ -438,10 +463,15 @@ class Client:
                         "messages": messages,
                         "stream": False,
                         "think": False,
-                        "format": "json",
+                        **({"format": "json"} if structured else {}),
                         "options": {"temperature": 0, "num_predict": limit},
                     },
                 )
+                self.last_usage = Usage.read(self.provider, result)
+                if result.get("done_reason") == "length":
+                    raise ProjectError(
+                        "답변이 출력 한도에 도달했습니다. 한도를 높이거나 질문을 줄이세요."
+                    )
                 if result.get("done") is not True:
                     raise ValueError
                 text = result["message"]["content"]
@@ -455,16 +485,24 @@ class Client:
                         "stream": False,
                     },
                 )
+                self.last_usage = Usage.read(self.provider, result)
+                if result["choices"][0].get("finish_reason") == "length":
+                    raise ProjectError(
+                        "답변이 출력 한도에 도달했습니다. 한도를 높이거나 질문을 줄이세요."
+                    )
                 text = result["choices"][0]["message"]["content"]
             if not isinstance(text, str) or not text.strip():
                 raise ValueError
-            text = text.strip()
-            if text.startswith("```") and text.endswith("```"):
-                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I)
+            return text.strip()
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             raise ProjectError(
                 "모델 응답에서 완성된 텍스트를 읽지 못했습니다. 모델과 API 형식을 확인하세요."
             ) from None
+
+    def complete(self, system: str, data: dict, *, limit: int = 1200) -> dict:
+        text = self.generate(system, as_json(data, compact=True), limit=limit, structured=True)
+        if text.startswith("```") and text.endswith("```"):
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I)
         return parse_object(text, "모델 출력")
 
     def check(self) -> dict:

@@ -103,7 +103,7 @@ class Judge:
         def clean(value: str) -> str:
             if service_key:
                 value = value.replace(service_key, "[redacted]")
-            return sanitize(value, self.client.secret)
+            return sanitize(value, self.client.secret, multiline=True)
 
         # Never forward the rest of the file, raw credentials, case IDs, metadata or budgets.
         payload: dict = {"question": clean(case["input"]), "answer": clean(result["answer"])}

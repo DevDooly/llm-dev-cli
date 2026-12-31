@@ -9,7 +9,7 @@ import ssl
 import threading
 from pathlib import Path
 
-from . import library
+from . import comparison, library
 from .doctor import diagnose
 from .evaluation import (
     CASES,
@@ -23,6 +23,7 @@ from .evaluation import (
 from .files import Conflict, ProjectError, as_json, inside, read_bytes
 from .history import Evaluation
 from .insights import REVIEW_FILE, Judge, review, review_input, save_review
+from .metering import PRICE_DATE, PRICES
 from .project import load_settings
 from .providers import DEFAULTS, Client, validate_key
 from .tasks import collect
@@ -48,6 +49,8 @@ def capabilities(root: Path, session: str, evaluation: dict | None) -> dict:
     return {
         "session": session,
         "defaults": {name: defaults[1] for name, defaults in DEFAULTS.items()},
+        "rates": PRICES,
+        "price_date": PRICE_DATE,
         "cases": cases,
         "predictions": present(PREDICTIONS),
         "count": count,
@@ -56,6 +59,9 @@ def capabilities(root: Path, session: str, evaluation: dict | None) -> dict:
 
 def _validate(data: dict, editable: bool) -> None:
     op = data.get("op")
+    if op == "compare":
+        # Comparison validates the complete set of clients before issuing any calls.
+        return
     if op not in ("models", "check", "review", "judge", "both"):
         raise ProjectError("실행할 AI 작업을 선택하세요.")
     text = {"op", "job", "provider", "model", "key", "base_url", "auth"}
@@ -151,6 +157,10 @@ def _manual_case(data: dict) -> dict:
 
 def _execute(root: Path, data: dict, job: Job, ca_file: str | None, history: bool) -> dict:
     op = data["op"]
+    if op == "compare":
+        if not history:
+            raise ProjectError("프로젝트를 연 로컬 대시보드에서 비교하세요.")
+        return comparison.run(root, data, job, ca_file)
     listing = op == "models"
     client = Client.configured(
         data.get("provider", ""),

@@ -320,15 +320,20 @@ def compare(con: sqlite3.Connection, root: Path, uid: str, current: str, previou
     return {"current": after, "previous": before, "changes": changes, "notes": notes}
 
 
-def delete(con: sqlite3.Connection, uid: str, kind: str, ids: list[str]) -> None:
+def validate_ids(ids: list[str]) -> None:
     if (
-        kind not in KINDS
-        or not isinstance(ids, list)
+        not isinstance(ids, list)
         or not 1 <= len(ids) <= LIMIT
         or not all(isinstance(k, str) and re.fullmatch("[a-f0-9]{32}", k) for k in ids)
         or len(ids) != len(set(ids))
     ):
         raise ProjectError(BAD_REQUEST)
+
+
+def delete(con: sqlite3.Connection, uid: str, kind: str, ids: list[str]) -> None:
+    if kind not in KINDS:
+        raise ProjectError(BAD_REQUEST)
+    validate_ids(ids)
     # Delete only the exact records the user saw. A stale or foreign ID rolls back the batch.
     for key in ids:
         cursor = con.execute(

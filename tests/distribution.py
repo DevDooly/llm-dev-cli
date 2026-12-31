@@ -171,6 +171,9 @@ def dashboard(command, workspace, target, env):
         assert b"ai-form" in fetch("/assets/ai.js")
         assert b"/assets/history.js" in fetch("/")
         assert b"run-comparison" in fetch("/assets/history.js")
+        assert b"/assets/compare.js" in fetch("/")
+        assert b"cmp-table" in fetch("/assets/compare.css")
+        assert b"cmp-run" in fetch("/assets/compare.js")
         data = fetch("/api/snapshot")
         assert not data["edit_key"]
         ws = data["workspace"]
@@ -222,8 +225,36 @@ def dashboard(command, workspace, target, env):
             index = fetch("/api/history/list", project, ws["session"])
             assert index["diagnosis"][0]["id"] == answer["history"]["diagnosis"]
             assert len(index["evaluation"]) == 3 and index["evaluation"][0]["id"] == current
+            cfg = {"provider": "compatible", "base_url": options[-1], "key": TOKEN}
+            compared = fetch(
+                "/api/ai",
+                {
+                    **project,
+                    "op": "compare",
+                    "job": secrets.token_hex(16),
+                    "models": [
+                        {**cfg, "model": "internal", "prices": [1.25, 10]},
+                        {**cfg, "model": "alt", "prices": [0.2, 1.25]},
+                    ],
+                    "question": "최대 몇 권입니까?",
+                    "reference": "5권",
+                    "judge": 0,
+                },
+                key,
+            )
+            assert hits[-4:] == ["internal", "alt", "internal", "internal"]
+            a, b = compared["rows"]
+            assert a["scores"]["accuracy"] == 5 and b["scores"]["accuracy"] == 1
+            assert a["usage"]["cost_usd"] == 0.00024 and b["usage"]["cost_usd"] == 0.0000371
+            assert a["latency_ms"] > 0 and b["latency_ms"] > 0
+            saved = fetch("/api/history/comparisons", project, ws["session"])["items"][0]
+            assert saved["id"] == compared["id"] and saved["rows"][0]["scores"] == a["scores"]
+            assert all(
+                term not in json.dumps(saved, ensure_ascii=False)
+                for term in ("500권", "검증용 피드백", "몇 권", "answer", "question", options[-1])
+            )
         print(
-            "  live dashboard / web catalog / diagnosis / grading / history comparison passed",
+            "  live dashboard / web catalog / diagnosis / grading / history / model comparison passed",
             flush=True,
         )
     finally:
