@@ -14,8 +14,8 @@ async function exerciseLauncher(page) {
     // A successful switch immediately discards the previous document.
     if (!changed) assert.deepEqual(await response.json(), {changed:false});
   }
-  const sizes = [320,360,390,535,536,640,641,650,651,740,741,800,899,900,901,1040,
-    1100,1101,1180,1181,1200,1440];
+  const sizes = [320,360,390,510,511,535,536,640,641,650,651,740,741,800,899,900,901,940,1000,1040,
+    1100,1101,1180,1181,1200,1250,1251,1440];
   async function layouts() {
     for (const width of sizes) {
       await page.setViewportSize({width,height:800});
@@ -165,7 +165,7 @@ async function exerciseLauncher(page) {
   assert(await page.isHidden("#ai-profile"));
   await page.click('[data-action="recent"]');
   assert.equal(await page.locator("dialog .recent-current").count(),0);
-  console.log("Recent projects, fresh server, saved-key diagnosis, grading, isolation, deletion and 44 extra layouts passed");
+  console.log("Recent projects, fresh server, saved-key diagnosis, grading, isolation, deletion and "+sizes.length*2+" extra layouts passed");
 }
 
 async function exerciseModelComparison(page) {
