@@ -32,6 +32,7 @@ ASSETS = {
     "/assets/app.js": ("app.js", "text/javascript"),
     "/assets/ai.js": ("ai.js", "text/javascript"),
     "/assets/compare.js": ("compare.js", "text/javascript"),
+    "/assets/trends.js": ("trends.js", "text/javascript"),
     "/assets/history.js": ("history.js", "text/javascript"),
 }
 HISTORY_PATHS = {
@@ -43,6 +44,7 @@ HISTORY_PATHS = {
         "diagnose",
         "evaluate",
         "comparisons",
+        "comparison-detail",
         "remove-comparison",
         "questions",
         "save-question",
@@ -167,6 +169,7 @@ class Dashboard(ThreadingHTTPServer):
             "/api/history/list",
             "/api/history/compare",
             "/api/history/comparisons",
+            "/api/history/comparison-detail",
             "/api/history/questions",
             PING,
         ):

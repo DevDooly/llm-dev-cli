@@ -1,9 +1,9 @@
 "use strict";
 
-// The explicit question library is separate from the text-free comparison history.
+// Comparison summaries and optional batch snapshots are independent of the editable library.
 // Only the last live result survives a tab change.
 const webCompare = (() => {
-  let live = null, active = null;
+  let live = null, active = null, archiveVersion = 0;
   const label = {ollama:"Ollama",openai:"OpenAI",anthropic:"Claude",gemini:"Gemini",compatible:"호환 API"};
   const source = {custom:"직접 단가",standard:"표준 단가",reported:"서버 보고",local:"로컬 API",unknown:"미확인"};
   const time = ms => !Number.isFinite(ms) ? "—" : ms < 1000 ? Number(ms.toFixed(2))+" ms" : (ms/1000).toLocaleString("ko-KR",{maximumFractionDigits:3,minimumFractionDigits:2})+"초";
@@ -201,7 +201,7 @@ const webCompare = (() => {
       <section class="panel cmp-board">
         <div class="panel-title"><h2>${batch?"일괄 비교 결과":archived?"저장한 비교":"비교 결과"}<span class="count">${batch?run.case_count+"문항 × "+run.rows.length+"개 모델":ok+"/"+run.rows.length+"개 응답"}</span></h2>
           <span class="muted">${date(run.at)}</span></div>
-        ${batch?(archived?'<p class="ai-note">저장된 집계입니다. 문항별 답변과 채점 근거는 실행 직후에만 표시됩니다.</p>':""):archived?'<p class="ai-note">이력에서는 수치만 볼 수 있습니다. 질문과 답변, 채점 근거는 저장하지 않습니다.</p>':
+        ${batch?(!archived && run.id?`<div class="trend-link"><button type="button" class="secondary" data-batch-history>${icon("history",15)}이전 실행과 비교</button><span>${run.has_details?"질문별 답변과 채점 결과를 저장했습니다.":"집계만 저장했습니다. 질문별 답변은 지금만 볼 수 있습니다."}</span></div>`:""):archived?'<p class="ai-note">이력에서는 수치만 볼 수 있습니다. 질문과 답변, 채점 근거는 저장하지 않습니다.</p>':
           `<p class="cmp-ask">${esc(run.question)}</p>`}
         <div class="cmp-run-info">${extra} · 출력 한도 ${esc(run.limit)} 토큰${run.reference_used?" · 참고 정답 사용":""}</div>
         ${rates?`<div class="cmp-preview">현재 화면에만 변경 단가 적용 중 <button type="button" data-restore>원래 비용 보기</button></div>`:""}
@@ -282,6 +282,8 @@ const webCompare = (() => {
         </div>
       </div>
       <p class="ai-note book-note">질문과 모범 답변은 이 컴퓨터에 프로젝트당 최대 50쌍까지 평문으로 저장합니다. API 키와 개인정보는 입력하지 마세요.</p>
+      <label class="book-details"><input type="checkbox" id="book-details" checked aria-describedby="book-detail-info">질문별 답변과 채점 근거 저장</label>
+      <p class="ai-note" id="book-detail-info">실행 당시 질문과 모범 답변도 이 컴퓨터의 이력에 평문으로 남습니다. 끄면 집계만 저장합니다.</p>
     </div>`;
   }
 
@@ -433,7 +435,7 @@ const webCompare = (() => {
       };
     };
     return {batch,count,blocked,selection:()=>({
-      revision:book.revision,case_ids:book.items.filter(r=>selected.has(r.id)).map(r=>r.id)
+      revision:book.revision,save_details:$("book-details").checked,case_ids:book.items.filter(r=>selected.has(r.id)).map(r=>r.id)
     })};
   }
 
@@ -477,7 +479,7 @@ const webCompare = (() => {
             <div id="cmp-notice" class="ai-disclosure"></div>
             <div class="cmp-action"><span class="ai-note">순차 실행 · 요청별 시간 측정</span>
               <button type="button" class="primary" id="cmp-run">${icon("play",17)}비교 실행</button></div>
-            <p class="ai-note cmp-privacy">비교 이력에는 모델명과 측정값 등 실행 정보만 프로젝트별로 최대 100회 보관합니다. 질문·답변 원문, 채점 근거와 입력한 키는 이력에 남지 않습니다.</p>
+            <p class="ai-note cmp-privacy">비교 이력은 프로젝트별로 최근 100회까지 보관합니다. 단일 질문은 집계만 저장합니다. 입력한 API 키는 비교 이력에 저장하지 않습니다.</p>
           </section>
         </fieldset>
       </form>
@@ -851,7 +853,7 @@ const webCompare = (() => {
       return {op:"compare",project:data.workspace.current_id,...prompts,limit:Number($("cmp-limit").value),
         models:targets().map(row),judge:!chosen()?null:outside()?row(chosen()):selected.indexOf(chosen())};
     }
-    function view(name) {
+    function view(name,runId) {
       const setup=name==="setup", history=name==="past";
       const target=history?"#compare?history":"#compare";
       if (location.hash!==target) window.history.replaceState(null,"",location.pathname+target);
@@ -861,8 +863,12 @@ const webCompare = (() => {
       $("cmp-output").hidden=setup||history;
       $("cmp-archive").hidden=!history;
       $("cmp-clear").hidden=history;
-      if (history) archive();
-      else if (!setup && live) show($("cmp-output"),live);
+      if (history) archive(runId);
+      else {
+        archiveVersion++;
+        $("cmp-archive").replaceChildren();
+        if (!setup && live) show($("cmp-output"),live);
+      }
     }
     form.onsubmit=event=>event.preventDefault();
     form.oninput=()=>{ if (!active) feedback(""); };
@@ -887,6 +893,12 @@ const webCompare = (() => {
     $("cmp-setup").onclick=()=>view("setup");
     $("cmp-live").onclick=()=>view("live");
     $("cmp-past").onclick=()=>view("past");
+    $("cmp-output").onclick=event=>{
+      if (event.target.closest("[data-batch-history]")) {
+        view("past",live?.id);
+        $("compare-form").scrollIntoView({block:"start"});
+      }
+    };
     $("cmp-clear").onclick=()=>{
       if (active) return;
       window.history.replaceState(null,"",location.pathname+"#compare");
@@ -899,10 +911,11 @@ const webCompare = (() => {
     pending();
   }
 
-  async function archive() {
+  async function archive(runId) {
+    const version=++archiveVersion;
     const box=$("cmp-archive"), workspace=data.workspace;
     const requestHistory=(action,extra)=>historyRequest(workspace,action,extra);
-    const stillHere=()=>box.isConnected && workspace.session===data?.workspace?.session;
+    const stillHere=()=>version===archiveVersion && box.isConnected && workspace.session===data?.workspace?.session;
     box.innerHTML='<div class="panel initial" role="status">비교 이력을 불러오는 중입니다.</div>';
     try {
       const {items}=await requestHistory("comparisons");
@@ -916,14 +929,21 @@ const webCompare = (() => {
           <select id="cmp-record">${items.map((r,i)=>`<option value="${i}">${date(r.at)} · ${r.case_count?r.case_count+"문항 일괄 · ":""}${r.rows.map(m=>esc(m.model)).join(" / ")}</option>`).join("")}</select></div>
         <button class="secondary" type="button" id="cmp-delete">${icon("trash",15)}선택 삭제</button>
         <button class="secondary" type="button" id="cmp-delete-all">전체 삭제</button></div>
-        <div id="cmp-old-result"></div>`;
+        <div id="cmp-trends"></div><div id="cmp-old-result"></div>`;
+      if (runId) $("cmp-record").selectedIndex=Math.max(0,items.findIndex(r=>r.id===runId));
       const chosen=()=>items[Number($("cmp-record").value)];
-      const draw=()=>show($("cmp-old-result"),chosen(),true);
+      const draw=()=>{
+        const run=chosen(), summary=$("cmp-old-result"), root=document.createElement("div");
+        $("cmp-trends").replaceChildren(root);
+        summary.hidden=false;
+        show(summary,run,true);
+        if (run.case_count) mountBatchTrends(root,{items,run,summary,requestHistory,model,answer,value,points,time,date,usd,spending,message});
+      };
       $("cmp-record").onchange=draw;
       function remove(all) {
         if (webAI.busy()) return notify("진행 중인 작업을 마친 뒤 다시 시도하세요.");
         const ids=all?items.map(r=>r.id):[chosen().id];
-        showDialog("모델 비교 이력을 삭제할까요?",`<p class="explain">이 프로젝트에서 ${all?"목록에 있는 모든":"선택한"} 비교 기록 ${ids.length}건을 삭제합니다. 이 작업은 되돌릴 수 없습니다.</p>
+        showDialog("모델 비교 이력을 삭제할까요?",`<p class="explain">이 프로젝트에서 ${all?"목록에 있는 모든":"선택한"} 비교 기록 ${ids.length}건과 해당 기록에 보관한 답변 및 채점 근거를 삭제합니다. 이 작업은 되돌릴 수 없습니다.</p>
           <div class="quit-actions"><button class="secondary" data-action="dismiss">취소</button>
           <button class="primary danger" id="cmp-confirm-delete">삭제하기</button></div>`);
         $("cmp-confirm-delete").onclick=async()=>{
@@ -952,6 +972,8 @@ const webCompare = (() => {
     }
   }
   function reset() {
+    archiveVersion++;
+    $("cmp-archive")?.replaceChildren();
     live=null;
     if ($("cmp-config")) {
       for (const input of $("cmp-config").querySelectorAll("input[type=password],textarea")) input.value="";

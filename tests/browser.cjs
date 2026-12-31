@@ -174,7 +174,7 @@ async function exerciseModelComparison(page) {
     for (const width of widths) {
       await page.setViewportSize({width,height:840});
       const ok = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
-        [...document.querySelectorAll(".navrow,#tabs,.cmp-board,.cmp-table,.cmp-lead,.cmp-answer,.cmp-columns,.cmp-rate,.cmp-connect,.cmp-prompt,.cmp-records,.book-switch,.book-item,#book-editor,.case-pair,.batch-detail")].
+        [...document.querySelectorAll(".navrow,#tabs,.cmp-board,.cmp-table,.cmp-lead,.cmp-answer,.cmp-columns,.cmp-rate,.cmp-connect,.cmp-prompt,.cmp-records,.book-switch,.book-item,#book-editor,.case-pair,.batch-detail,.trends,.trend-row,.trend-metric,.trend-pair,.trend-answers,.trend-filters")].
           every(el=>el.scrollWidth<=el.clientWidth+1));
       assert.ok(ok,"Comparison overflow at "+width);
     }
@@ -262,6 +262,7 @@ async function exerciseModelComparison(page) {
   await page.check("#book-all");
   assert.match(await page.innerText("#cmp-notice"),/최대 8회 호출/);
   const batch=await send();
+  assert.equal(batch.save_details,true);
   assert.equal(batch.case_ids.length,2);
   assert(!("question" in batch || "reference" in batch));
   assert.match(await page.innerText("#cmp-output"),/2문항 × 2개 모델/);
@@ -280,7 +281,39 @@ async function exerciseModelComparison(page) {
   await page.click("#cmp-past");
   await page.locator("#cmp-record").waitFor();
   assert.match(await page.innerText("#cmp-archive"),/\$0\.0021382/);
-  assert(!/질문 A|모범 B|검증용 피드백/.test(await page.innerText("#cmp-archive")));
+  assert(!/질문 A|모범 B|검증용 피드백/.test(await page.innerText("#cmp-old-result")));
+  await page.click("#trend-review");
+  assert.match(await page.innerText(".trend-answers"),/질문 A <em>제목/);
+  assert.equal(await page.locator(".trend-answers em").count(),0);
+  assert.match(await page.innerText(".trend-answers"),/검증용 피드백/);
+  assert(await page.isDisabled("#cmp-base"));
+  await page.click("#cmp-setup");
+  await page.locator("[data-rate]").first().fill("0");
+  await page.locator("[data-rate]").nth(1).fill("0");
+  await send();
+  await page.click("[data-batch-history]");
+  await page.locator("#trend-review").waitFor();
+  assert.equal(await page.locator(".trend-row").count(),2);
+  assert.equal(await page.locator(".trend-delta").count(),6);
+  assert.match(await page.innerText(".trends"),/−\$0\.00048/);
+  assert.equal(await page.locator(".trend-track rect").count(),12);
+  await fits();
+  await page.click("#trend-review");
+  await page.click("#trend-next");
+  assert.equal(await page.locator(".trend-answers .cmp-answer").count(),4);
+  assert.equal(await page.locator(".trend-answers .cmp-reason").count(),4);
+  assert.match(await page.innerText(".trend-prompt"),/모범 B · 5권/);
+  assert.match(await page.innerText(".trend-answers"),/500권/);
+  await fits();
+  await page.click("#trend-back");
+  await page.selectOption("#cmp-base","");
+  assert.equal(await page.locator(".trend-answers .cmp-answer").count(),2);
+  await page.selectOption("#cmp-base","0");
+  await page.waitForFunction(()=>document.querySelectorAll(".trend-answers .cmp-reason").length===4);
+  await page.click("#trend-review");
+  await page.click("#cmp-delete");
+  await page.click("#cmp-confirm-delete");
+  await page.waitForFunction(()=>document.querySelectorAll("#cmp-record option").length===2);
   await fits();
   await page.click("#cmp-delete");
   await page.click("#cmp-confirm-delete");

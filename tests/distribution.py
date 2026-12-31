@@ -174,6 +174,8 @@ def dashboard(command, workspace, target, env):
         assert b"/assets/compare.js" in fetch("/")
         assert b"cmp-table" in fetch("/assets/compare.css")
         assert b"cmp-run" in fetch("/assets/compare.js")
+        assert b"/assets/trends.js" in fetch("/")
+        assert b"trend-scope" in fetch("/assets/trends.js")
         data = fetch("/api/snapshot")
         assert not data["edit_key"]
         ws = data["workspace"]
@@ -273,6 +275,7 @@ def dashboard(command, workspace, target, env):
                     "op": "compare",
                     "job": secrets.token_hex(16),
                     "case_ids": [r["id"] for r in book["items"]],
+                    "save_details": True,
                     "revision": book["revision"],
                     "models": [
                         {**cfg, "model": "internal", "prices": [1.25, 10]},
@@ -286,6 +289,20 @@ def dashboard(command, workspace, target, env):
             assert [r["total"]["cost_usd"] for r in batch["rows"]] == [0.001272, 0.0008662]
             snapshot = fetch("/api/history/comparisons", project, ws["session"])["items"][0]
             assert "cases" not in snapshot and snapshot["rows"] == batch["rows"]
+            detail = fetch(
+                "/api/history/comparison-detail",
+                {**project, "id": snapshot["id"]},
+                ws["session"],
+            )
+            assert len(detail["cases"]) == 2 and snapshot["has_details"]
+            assert "검증용 피드백" in str(detail) and "fixture-only-access" not in str(detail)
+            for actual, archived in zip(batch["cases"], detail["cases"], strict=True):
+                assert archived["question"] == actual["question"]
+                for row, saved_row in zip(actual["rows"], archived["rows"], strict=True):
+                    assert all(
+                        row[k] == saved_row[k]
+                        for k in ("answer", "reason", "scores", "usage", "grading", "latency_ms")
+                    )
             assert all(r["graded"] == 2 and r["latency_ms"] > 0 for r in batch["rows"])
         print(
             "  live dashboard / web catalog / diagnosis / grading / history / single and batch comparison passed",

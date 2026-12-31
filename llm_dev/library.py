@@ -87,6 +87,18 @@ def _database(*, write: bool = False) -> Iterator[sqlite3.Connection]:
                     id TEXT PRIMARY KEY, project TEXT NOT NULL, summary TEXT NOT NULL)"""
             )
             con.execute("CREATE INDEX IF NOT EXISTS comparisons_project ON comparisons(project)")
+            # Old readers prune comparisons too, without enabling foreign keys.
+            # Keep the potentially large text out of every summary/list query.
+            con.execute(
+                """CREATE TABLE IF NOT EXISTS comparison_cases (
+                    run_id TEXT PRIMARY KEY, contents TEXT NOT NULL)"""
+            )
+            con.execute(
+                """CREATE TRIGGER IF NOT EXISTS drop_comparison_cases
+                   AFTER DELETE ON comparisons BEGIN
+                       DELETE FROM comparison_cases WHERE run_id=OLD.id;
+                   END"""
+            )
             con.execute(
                 """CREATE TABLE IF NOT EXISTS case_sets (
                     project TEXT PRIMARY KEY, revision TEXT NOT NULL, contents TEXT NOT NULL)"""
@@ -137,9 +149,10 @@ def _record(con: sqlite3.Connection, root: Path, uid: str, name: str, diag: dict
             counts["warning"],
         ),
     )
-    # Keep older saved connections accessible until the user explicitly removes them.
+    # Keep projects with saved settings, questions or answers accessible for explicit removal.
     con.execute(
         """DELETE FROM projects WHERE settings='' AND id NOT IN (SELECT project FROM case_sets)
+           AND id NOT IN (SELECT project FROM comparisons JOIN comparison_cases ON run_id=id)
            AND id NOT IN
            (SELECT id FROM projects ORDER BY checked DESC LIMIT ?)""",
         (LIMIT,),
@@ -166,8 +179,10 @@ def record(
         return {}
 
 
-def record_comparison(root: Path, uid: str, summary: dict) -> str | None:
-    """Only the allowlisted comparison metrics go into local history."""
+def record_comparison(
+    root: Path, uid: str, summary: dict, details: dict | None = None
+) -> str | None:
+    """Save summary and optional masked batch snapshots in the same transaction."""
     try:
         if identity(root) != uid:
             return None
@@ -177,6 +192,11 @@ def record_comparison(root: Path, uid: str, summary: dict) -> str | None:
                 "INSERT INTO comparisons(id,project,summary) VALUES(?,?,?)",
                 (key, uid, as_json(summary, compact=True)),
             )
+            if details is not None:
+                con.execute(
+                    "INSERT INTO comparison_cases(run_id,contents) VALUES(?,?)",
+                    (key, as_json(details, compact=True)),
+                )
             con.execute(
                 """DELETE FROM comparisons WHERE rowid IN (
                     SELECT rowid FROM comparisons WHERE project=? ORDER BY rowid DESC LIMIT -1 OFFSET ?
@@ -292,6 +312,19 @@ def runs(root: Path, action: str, data: dict) -> dict:
     if data.get("project") != uid:
         raise Conflict(history.STALE)
     with _database(write=action in ("delete", "remove-comparison")) as con:
+        if action == "comparison-detail" and set(data) == {"project", "id"}:
+            history.validate_ids([data["id"]])
+            record = con.execute(
+                """SELECT d.contents FROM comparisons c
+                   LEFT JOIN comparison_cases d ON d.run_id=c.id
+                   WHERE c.project=? AND c.id=?""",
+                (uid, data["id"]),
+            ).fetchone()
+            if record is None:
+                raise Conflict(history.STALE)
+            if record["contents"] is None:
+                return {"cases": []}
+            return parse_object(record["contents"], "일괄 비교 상세")
         if action == "comparisons" and set(data) == {"project"}:
             rows = con.execute(
                 "SELECT id,summary FROM comparisons WHERE project=? ORDER BY rowid DESC LIMIT ?",

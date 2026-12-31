@@ -10,7 +10,7 @@ from time import perf_counter_ns
 from typing import TYPE_CHECKING
 
 from . import __version__, library
-from .files import Conflict, ProjectError
+from .files import Conflict, ProjectError, as_json, digest
 from .insights import RUBRIC_VERSION, Judge
 from .metering import PRICE_DATE, Usage, custom_prices
 from .providers import Client, sanitize, valid_model
@@ -38,6 +38,11 @@ class Selection:
 
     def metrics(self) -> dict:
         return self.client.last_usage.measure(self.client.provider, self.client.model, self.prices)
+
+    def server_id(self, project: str) -> str:
+        target = self.client.target
+        parts = [project, target.scheme, target.host, target.port, target.prefix]
+        return digest(as_json(parts).encode())
 
 
 def _selection(root: Path, item: dict, ca_file: str | None) -> Selection:
@@ -83,10 +88,11 @@ def _prepare(
         raise Conflict("프로젝트가 변경됐습니다. 새로고침하세요.")
     rows = data.get("models")
     batch = "case_ids" in data
-    inputs = {"case_ids", "revision"} if batch else {"question", "reference"}
+    inputs = {"case_ids", "revision", "save_details"} if batch else {"question", "reference"}
     limit = data.get("limit", 1024)
     if (
         data.keys() - {"op", "job", "project", "limit", "models", "judge"} - inputs
+        or type(data.get("save_details", False)) is not bool
         or not isinstance(rows, list)
         or not 2 <= len(rows) <= 6
         or type(limit) is not int
@@ -135,7 +141,7 @@ def _prepare(
         case = {"input": _mask(pair["question"], secrets)}
         if not case["input"]:
             raise ProjectError("질문을 입력하세요.")
-        if judge and pair.get("reference", "").strip():
+        if (judge or batch) and pair.get("reference", "").strip():
             case["reference"] = _mask(pair["reference"], secrets)
         cases.append(case)
     return models, judge, cases, secrets
@@ -239,8 +245,20 @@ def _aggregate(rows: list[dict]) -> dict:
     }
 
 
+def _details(cases: list[dict]) -> dict:
+    """Snapshot exactly the masked text displayed at run time, never raw failures or settings."""
+    fields = ("ok", "latency_ms", "usage", "grading", "scores", "answer", "reason")
+    snapshots = []
+    for case in cases:
+        rows = [{k: r[k] for k in fields if k in r} for r in case["rows"]]
+        snapshots.append(
+            {"question": case["question"], "reference": case["reference"], "rows": rows}
+        )
+    return {"cases": snapshots}
+
+
 def _summary(result: dict) -> dict:
-    """An allowlist prevents new text fields, answers and credentials leaking into history."""
+    """The lightweight history index never contains prompts, responses or credentials."""
     fields: tuple[str, ...] = (
         "at",
         "version",
@@ -261,7 +279,7 @@ def _summary(result: dict) -> dict:
         "grading",
     )
     if "case_count" in result:
-        fields += ("case_count",)
+        fields += ("case_count", "has_details", "suite_id", "servers", "judge_server")
         metrics += ("answered", "graded", "count", "total")
     return {
         **{field: result[field] for field in fields},
@@ -296,13 +314,18 @@ def run(root: Path, data: dict, job: Job, ca_file: str | None) -> dict:
         "judge": judge.client.identity() if judge else None,
         "judge_index": data["judge"] if type(data["judge"]) is int else None,
         "limit": limit,
-        "reference_used": "reference" in cases[0],
+        "reference_used": judge is not None and "reference" in cases[0],
         "rubric": RUBRIC_VERSION if judge else None,
         "price_date": PRICE_DATE,
         "rows": rows,
     }
     if batch:
         result["case_count"] = len(cases)
+        result["has_details"] = data.get("save_details", False)
+        result["servers"] = [model.server_id(data["project"]) for model in models]
+        result["judge_server"] = judge.server_id(data["project"]) if judge else None
+        pairs = sorted((c["input"], c.get("reference", "")) for c in cases)
+        result["suite_id"] = digest(as_json([data["project"], pairs]).encode())
         result["cases"] = [
             {"question": case["input"], "reference": case.get("reference", ""), "rows": answers}
             for case, answers in zip(cases, matrix, strict=True)
@@ -310,5 +333,6 @@ def run(root: Path, data: dict, job: Job, ca_file: str | None) -> dict:
     else:
         result["question"] = cases[0]["input"]
     if any(r["ok"] for r in rows):
-        result["id"] = library.record_comparison(root, data["project"], _summary(result))
+        details = _details(result["cases"]) if result.get("has_details") else None
+        result["id"] = library.record_comparison(root, data["project"], _summary(result), details)
     return result

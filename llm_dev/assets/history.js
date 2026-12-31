@@ -290,7 +290,7 @@ const webHistory = (() => {
       reference=!diagnostic && index.baseline && included(index.baseline) ? index.baseline : null;
       root.innerHTML=controls()+`<div class="history-layout">${sidebar()}
         <section class="panel" id="run-comparison" aria-label="실행 결과 비교"></section></div>
-        <p class="foot-note run-privacy">${icon("lock",14)}이 컴퓨터의 사용자 계정에만 보관합니다. 질문과 답변 원문, 채점 사유, API 키는 이력에 포함되지 않습니다.</p>`;
+        <p class="foot-note run-privacy">${icon("lock",14)}이 컴퓨터의 사용자 계정에만 보관합니다. 질문과 답변 원문, 채점 사유, API 키는 진단·평가 이력에 포함되지 않습니다.</p>`;
       $("run-filter").onchange=e=>{filter=e.target.value;render();};
       if ($("run-capture")) $("run-capture").onclick=()=>change(diagnostic?"diagnose":"evaluate");
       if ($("clear-history")) $("clear-history").onclick=()=>confirmDelete(true);

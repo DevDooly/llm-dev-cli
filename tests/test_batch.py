@@ -50,6 +50,94 @@ class BatchTests(ProjectTest):
     def history(self):
         return library.runs(self.root, "comparisons", self.project)["items"]
 
+    def test_saved_cases_survive_edits_and_restart_but_are_not_in_the_index(self):
+        book = self.add()
+        opts = {**self.payload(), "save_details": True}
+        secret = opts["models"][0]["key"]
+        replies = [
+            response(f"실제 답변 {secret}", cost_usd=0.012),
+            ProjectError("내부 오류 메시지"),
+            response(score(reason=f"평가 이유 {secret}"), cost_usd=0.002),
+        ]
+        with patch.object(Client, "_request", side_effect=replies):
+            result = self.compare(opts)
+        self.add("수정", "바뀜", book["items"][0]["id"])
+        (summary,) = self.history()
+        self.assertTrue(summary["has_details"])
+        self.assertEqual(summary["id"], result["id"])
+        url = "/api/history/comparison-detail"
+        body = {**self.project, "id": result["id"]}
+        with running(self.root) as server:
+            state = request(server)[1]
+            token = state["workspace"]["session"]
+            self.assertEqual(post(server, state["ai"]["session"], url, body)[0], 403)
+            self.assertEqual(post(server, token, url, {**body, "project": "bad"})[0], 409)
+            status, data, _ = post(server, token, url, body)
+            self.assertEqual(status, 200)
+        (case,) = data["cases"]
+        self.assertEqual((case["question"], case["reference"]), ("질문 가", "모범 가"))
+        first, failed = case["rows"]
+        self.assertIn("실제 답변", first["answer"])
+        self.assertIn("평가 이유", first["reason"])
+        self.assertEqual(first["grading"]["cost_usd"], 0.002)
+        self.assertEqual(first["usage"]["cost_usd"], 0.012)
+        self.assertEqual(first["scores"], result["cases"][0]["rows"][0]["scores"])
+        self.assertFalse(failed["ok"])
+        for text in ("질문 가", "모범 가", "실제 답변", "평가 이유"):
+            self.assertNotIn(text, str([summary, state]))
+        for text in (secret, "127.0.0.1", "내부 오류 메시지"):
+            self.assertNotIn(text, str([summary, data]))
+        other = self.base / "second"
+        other.mkdir()
+        with self.assertRaises(Conflict):
+            library.runs(other, "comparison-detail", {**body, "project": library.identity(other)})
+        with self.assertRaises(ProjectError):
+            library.runs(self.root, "comparison-detail", {**body, "id": None})
+
+    def test_pruning_delete_and_forget_also_remove_cases(self):
+        self.add()
+        with running(self.root) as server:
+            request(server)
+        uid = self.project["project"]
+
+        def keys():
+            with library._database() as con:
+                return [row[0] for row in con.execute("SELECT run_id FROM comparison_cases")]
+
+        def record():
+            return library.record_comparison(self.root, uid, {}, {"cases": [{"question": "가"}]})
+
+        with patch.object(library.history, "LIMIT", 1):
+            old, recent = record(), record()
+        self.assertEqual(keys(), [recent])
+        with self.assertRaises(Conflict):
+            library.runs(self.root, "comparison-detail", {**self.project, "id": old})
+        library.runs(self.root, "remove-comparison", {**self.project, "ids": [recent]})
+        self.assertEqual(keys(), [])
+        self.assertTrue(record())
+        library.forget(uid, "")
+        self.assertEqual(keys(), [])
+
+    def test_archive_preference_and_model_mapping(self):
+        self.add()
+        self.add("나", "두 번째")
+        opts = {**self.payload(), "judge": None}
+        with patch.object(Client, "_request", return_value=response("가")) as generate:
+            with self.assertRaises(ProjectError):
+                self.compare({**opts, "save_details": "yes"})
+            generate.assert_not_called()
+            a = self.compare({**opts, "save_details": False})
+            opts["models"][0]["base_url"] = "http://127.0.0.1:9092/v1"
+            b = self.compare({**opts, "case_ids": opts["case_ids"][::-1], "save_details": True})
+        self.assertEqual(a["suite_id"], b["suite_id"])
+        self.assertNotEqual(a["servers"][0], b["servers"][0])
+        self.assertEqual(a["servers"][1], b["servers"][1])
+        self.assertFalse(a["has_details"])
+        legacy = library.record_comparison(self.root, self.project["project"], {"case_count": 1})
+        for key in (a["id"], legacy):
+            data = library.runs(self.root, "comparison-detail", {**self.project, "id": key})
+            self.assertEqual(data, {"cases": []})
+
     def test_local_only_project_binding_restart_and_removal(self):
         payload = {
             **self.project,
